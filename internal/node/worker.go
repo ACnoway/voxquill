@@ -24,6 +24,15 @@ var (
 	jobID    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 )
 
+// Config is one worker session. The GUI passes settings directly, without
+// mutating the process environment or passing credentials to Python.
+type Config struct {
+	Server, Token, Name string
+	Root, ModelRoot     string
+	Mock, Once          bool
+	Status              func(string)
+}
+
 type worker struct {
 	client *http.Client
 	server string
@@ -51,31 +60,40 @@ func validToken(s string) bool {
 	}) < 0
 }
 
-func fromEnv() (*worker, error) {
-	server, err := serverURL(os.Getenv("VQ_SERVER"))
+func envConfig() Config {
+	return Config{
+		Server: os.Getenv("VQ_SERVER"), Token: os.Getenv("VQ_WORKER_TOKEN"), Name: os.Getenv("VQ_NODE"),
+		Root: os.Getenv("VQ_ROOT"), ModelRoot: os.Getenv("VQ_MODELS"),
+		Mock: os.Getenv("VQ_MOCK") == "1", Once: os.Getenv("VQ_ONCE") == "1",
+	}
+}
+
+func (cfg Config) newWorker() (*worker, error) {
+	server, err := serverURL(cfg.Server)
 	if err != nil {
 		return nil, err
 	}
-	token := os.Getenv("VQ_WORKER_TOKEN")
-	if !validToken(token) {
+	if !validToken(cfg.Token) {
 		return nil, errors.New("missing or invalid VQ_WORKER_TOKEN")
 	}
-	name := os.Getenv("VQ_NODE")
-	if name == "" {
-		name = "home-pc"
+	if cfg.Name == "" {
+		cfg.Name = "home-pc"
 	}
-	if !nodeName.MatchString(name) {
+	if !nodeName.MatchString(cfg.Name) {
 		return nil, errors.New("invalid VQ_NODE")
 	}
-	root := os.Getenv("VQ_ROOT")
-	if root == "" {
-		root = "."
-	}
-	root, err = filepath.Abs(root)
+	root, err := filepath.Abs(cfg.Root)
 	if err != nil {
 		return nil, errors.New("invalid VQ_ROOT")
 	}
-	e, err := newEngine(root, os.Getenv("VQ_MOCK") == "1")
+	models := filepath.Join(root, "models")
+	if cfg.ModelRoot != "" {
+		models, err = filepath.Abs(cfg.ModelRoot)
+		if err != nil {
+			return nil, errors.New("invalid VQ_MODELS")
+		}
+	}
+	e, err := newEngine(root, models, cfg.Mock)
 	if err != nil {
 		return nil, err
 	}
@@ -84,15 +102,20 @@ func fromEnv() (*worker, error) {
 		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
-		server: server, token: token, engine: e,
-		claim: protocol.Claim{Node: name, Models: e.models},
-		once:  os.Getenv("VQ_ONCE") == "1",
+		server: server, token: cfg.Token, engine: e,
+		claim: protocol.Claim{Node: cfg.Name, Models: e.models},
+		once:  cfg.Once,
 	}, nil
 }
 
 // Run reads node settings from the environment and processes one lease at a time.
 func Run(ctx context.Context) error {
-	w, err := fromEnv()
+	return envConfig().Run(ctx)
+}
+
+// Run processes leases until cancellation or a permanent error.
+func (cfg Config) Run(ctx context.Context) error {
+	w, err := cfg.newWorker()
 	if err != nil {
 		return err
 	}
@@ -102,6 +125,11 @@ func Run(ctx context.Context) error {
 		log.Print("smoke test mode: returning synthetic tones, not speech")
 	}
 	log.Printf("worker %s ready: %v", w.claim.Node, w.claim.Models)
+	status := cfg.Status
+	if status == nil {
+		status = func(string) {}
+	}
+	status("正在连接主控 · " + strings.Join(w.claim.Models, " / "))
 	for ctx.Err() == nil {
 		w.engine.expire()
 		started := time.Now()
@@ -115,10 +143,14 @@ func Run(ctx context.Context) error {
 		if task == nil {
 			if err != nil {
 				log.Print("claim temporarily unavailable")
+				status("暂时无法连接主控，正在重试…")
+			} else {
+				status("在线，等待任务 · " + strings.Join(w.claim.Models, " / "))
 			}
 			wait(ctx, 3*time.Second)
 			continue
 		}
+		status("正在处理任务…")
 		err = w.process(ctx, task, started)
 		if ctx.Err() != nil {
 			break
@@ -128,6 +160,9 @@ func Run(ctx context.Context) error {
 		}
 		if err != nil {
 			log.Print(err)
+			status("任务未完成：" + err.Error())
+		} else {
+			status("任务已上传")
 		}
 	}
 	return nil

@@ -5,11 +5,10 @@ export CGO_ENABLED=0
 mkdir -p bin
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-mkdir -p "$stage/bin" "$stage/scripts"
-cp bin/voxquill-worker.exe "$stage/bin/"
+mkdir -p "$stage/scripts"
+cp bin/voxquill-worker.exe README.md docs/worker-licenses.txt "$stage/"
 cp scripts/worker.ps1 "$stage/scripts/"
-cp README.md "$stage/"
-(cd "$stage" && zip -q release.zip bin/voxquill-worker.exe scripts/worker.ps1 README.md)
+(cd "$stage" && zip -q release.zip voxquill-worker.exe scripts/worker.ps1 README.md worker-licenses.txt)
 mv "$stage/release.zip" bin/voxquill-worker-windows-amd64.zip
 for arch in amd64 arm64; do
   GOOS=linux GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "$stage/voxquill-server" ./cmd/server

@@ -36,29 +36,46 @@ func paths(root, model string) launch {
 	return launch{python, script, cwd, venv}
 }
 
-func installed(root, model string) bool {
-	p := paths(root, model)
-	dir, err := os.Stat(p.cwd)
-	if err != nil || !dir.IsDir() {
-		return false
+// Use the same checkpoint directory for discovery and for the Python adapter.
+func modelDir(models, name string) string {
+	if name == "IndexTTS" {
+		return filepath.Join(models, "index-tts", "2.5")
 	}
-	files := []string{p.python}
-	if model == "IndexTTS" {
-		for _, f := range []string{
+	return filepath.Join(models, "qwen3", name)
+}
+
+// CheckModels returns the first missing path per model, or an empty string
+// for models that can be advertised. It never runs Python or loads weights.
+func CheckModels(root, models string) map[string]string {
+	result := make(map[string]string)
+	for _, name := range modelNames {
+		result[name] = missingPath(root, models, name)
+	}
+	return result
+}
+
+func missingPath(root, models, name string) string {
+	p := paths(root, name)
+	if dir, err := os.Stat(p.cwd); err != nil || !dir.IsDir() {
+		return p.cwd
+	}
+	files := []string{"config.json", "model.safetensors"}
+	if name == "IndexTTS" {
+		files = []string{
 			"config.yaml", "codec.pth", "s2mel.pth", "gpt.pth", "qwen0.6bemo4-merge/model.safetensors",
 			"hf_cache/bigvgan/bigvgan_generator.pt", "hf_cache/campplus_cn_common.bin", "hf_cache/w2v-bert-2.0/model.safetensors",
-		} {
-			files = append(files, filepath.Join(root, "models", "index-tts", "2.5", f))
 		}
-	} else {
-		files = append(files, filepath.Join(root, "models", "qwen3", model, "config.json"), filepath.Join(root, "models", "qwen3", model, "model.safetensors"))
+	}
+	if info, err := os.Stat(p.python); err != nil || !info.Mode().IsRegular() {
+		return p.python
 	}
 	for _, file := range files {
-		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() {
-			return false
+		path := filepath.Join(modelDir(models, name), file)
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			return path
 		}
 	}
-	return true
+	return ""
 }
 
 func (p launch) environment(root, tmp string) []string {
@@ -94,8 +111,8 @@ type child struct {
 
 var errNativeLoad = errors.New("native model loader exited during initialization")
 
-func startChild(ctx context.Context, root, tmp, name string) (*child, error) {
-	c, err := launchChild(ctx, root, tmp, name)
+func (e *engine) startChild(ctx context.Context, name string) (*child, error) {
+	c, err := e.launchChild(ctx, name)
 	// A Windows native loader may exit while mapping weights just after a
 	// model switch. Retry the handshake once, never an in-flight synthesis.
 	if errors.Is(err, errNativeLoad) && ctx.Err() == nil {
@@ -104,18 +121,18 @@ func startChild(ctx context.Context, root, tmp, name string) (*child, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return launchChild(ctx, root, tmp, name)
+		return e.launchChild(ctx, name)
 	}
 	return c, err
 }
 
-func launchChild(ctx context.Context, root, tmp, name string) (*child, error) {
-	p := paths(root, name)
+func (e *engine) launchChild(ctx context.Context, name string) (*child, error) {
+	p := paths(e.root, name)
 	// The process outlives individual job contexts. exchange handles cancellation
 	// while the child is active; idle release sends EOF between jobs.
-	cmd := exec.Command(p.python, "-u", "-c", p.script, name, root)
+	cmd := exec.Command(p.python, "-u", "-c", p.script, name, e.root, modelDir(e.modelRoot, name))
 	cmd.Dir = p.cwd
-	cmd.Env = p.environment(root, tmp)
+	cmd.Env = p.environment(e.root, e.temp)
 	// Opt-in local diagnostics only: Python logs may include the submitted text.
 	if os.Getenv("VQ_DEBUG") == "1" {
 		cmd.Stderr = os.Stderr

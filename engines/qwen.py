@@ -7,7 +7,7 @@ import traceback
 channel = sys.stdout
 sys.stdout = sys.stderr
 model_name = sys.argv[1]
-folder = Path(sys.argv[2]) / 'models/qwen3' / model_name
+folder = Path(sys.argv[3])
 
 
 def reply(**data):

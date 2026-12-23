@@ -3,8 +3,11 @@ module github.com/ACnoway/voxquill
 go 1.24.0
 
 require (
+	github.com/gonutz/w32/v2 v2.12.1
+	github.com/gonutz/wui/v2 v2.8.2
 	github.com/jackc/pgx/v5 v5.7.6
 	golang.org/x/crypto v0.37.0
+	golang.org/x/sys v0.34.0
 	modernc.org/sqlite v1.38.2
 )
 
@@ -19,7 +22,6 @@ require (
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	golang.org/x/exp v0.0.0-20250620022241-b7579e27df2b // indirect
 	golang.org/x/sync v0.15.0 // indirect
-	golang.org/x/sys v0.34.0 // indirect
 	golang.org/x/text v0.24.0 // indirect
 	modernc.org/libc v1.66.3 // indirect
 	modernc.org/mathutil v1.7.1 // indirect

@@ -11,6 +11,9 @@ import (
 )
 
 func main() {
+	if desktop() {
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := node.Run(ctx); err != nil {

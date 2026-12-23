@@ -8,7 +8,7 @@ import traceback
 channel = sys.stdout
 sys.stdout = sys.stderr
 root = Path(sys.argv[2])
-models = root / 'models/index-tts/2.5'
+models = Path(sys.argv[3])
 os.environ.update(MODELSCOPE_CACHE=str(root / 'cache/modelscope'),
                   MPLCONFIGDIR=str(root / 'cache/mpl'), NLTK_DATA=str(root / 'cache/nltk'))
 

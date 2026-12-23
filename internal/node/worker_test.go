@@ -41,7 +41,7 @@ func testWorker(t *testing.T) *worker {
 	t.Setenv("VQ_ROOT", t.TempDir())
 	t.Setenv("VQ_MOCK", "1")
 	t.Setenv("VQ_ONCE", "1")
-	w, err := fromEnv()
+	w, err := envConfig().newWorker()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -60,16 +60,29 @@ unset pass
 
 ## 2. 连接 GPU 节点
 
-管理员登录后，打开「账号设置 → 节点管理」，为受信任的 GPU 电脑创建一个节点（例如 `home-pc`）。令牌只显示一次；撤销令牌后相应任务重新入队。下载 `voxquill-worker-windows-amd64.zip` 并解压到 `F:\tts\voxquill`，PowerShell 运行：
+管理员登录后，打开「账号设置 → 节点管理」，为受信任的 GPU 电脑创建一个节点（例如 `home-pc`）。令牌只显示一次；撤销令牌后相应任务重新入队。无需启动旧的 `启动API.bat`，避免本地工作台与 Worker 同时占用同一显卡。
+
+### Windows 便携版（当前源码，v0.1.0 旧包仅支持命令行）
+
+1. 将新版 `voxquill-worker-windows-amd64.zip` 解压到自己有写权限的目录，双击根目录的 `voxquill-worker.exe`。也可单独使用 EXE，无需安装 GUI 运行库。只构建 Worker：在仓库根目录执行 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/voxquill-worker.exe ./cmd/worker`（Bash）。
+2. 在「运行目录」点「浏览」，选择含 `envs`、`apps` 的受信任目录，例如 `F:\tts`。在「模型目录」选择**包含 `qwen3` 或 `index-tts` 的那一层**，例如 `D:\语音模型`，留空使用 `F:\tts\models`。点「检查模型」查看每种模型是否已找到或首个缺失的路径。只检查文件，不验证 CUDA，不会下载或搬移权重。
+3. 填写主控地址（例如 `https://tts.example.com`，仅回环地址可用 HTTP）、区分大小写的节点名称和节点令牌，**不是登录密码或个人 API Key**。点「保存并启动」，看到「在线，等待任务」即连接成功。点「停止节点」或关闭窗口会中断当前任务并释放模型；工作台离线状态最多约延迟 40 秒。
+
+「保存配置」可只保存、不启动。设置保存在 **EXE 同目录的 `worker.json`**，不依赖快捷方式的工作目录。程序目录及子目录自动存为相对路径（`.` 表示程序目录），外部位置存为绝对路径。要整体搬迁，可将 EXE 放在 `envs` 旁，运行目录填 `.`，模型放在 `models` 下；换电脑后仍须检查 Python 环境、路径和 CUDA。缓存留在运行目录的 `cache` 下。升级时只需替换 EXE。
+
+默认不保存令牌。勾选「在此电脑记住令牌」后，使用 Windows DPAPI 加密，绑定当前用户、主控地址和节点名；换电脑或账号后请重新输入。取消勾选并保存可清除已记住的令牌。不要分享 `worker.json`，不要使用来源不明的配置、Python 环境或模型。
+
+### 命令行与无人值守
 
 ```powershell
-cd F:\tts\voxquill
+# 可选：模型不在运行目录的 models 下时指定
+$env:VQ_MODELS = 'D:\语音模型'
 .\scripts\worker.ps1 -Server https://tts.example.com -Root F:\tts -NodeName home-pc
 ```
 
-按提示输入刚创建的节点令牌，不是登录密码或个人 API Key。`-NodeName` 必须与网页中创建的名称一致（区分大小写）。无须启动旧的 `启动API.bat`。避免本地工作台与 Worker 同时占用同一显卡。关闭节点按 Ctrl+C；可在工作台观察节点在线状态（最多约 40 秒延迟）。
+按提示输入节点令牌，Ctrl+C 退出。Windows 使用 `--cli` 或无参数且同时设置 `VQ_SERVER` 和 `VQ_WORKER_TOKEN` 时按原方式无界面运行；`--gui` 强制打开窗口。Linux 始终使用命令行。命令行不读写 `worker.json`，使用 `VQ_SERVER`、`VQ_WORKER_TOKEN`、`VQ_NODE`（字母数字及 `_.-`，各节点应不同）、`VQ_ROOT`（直接运行默认当前目录）、`VQ_MODELS`（默认 `VQ_ROOT/models`）；相对路径按当前工作目录解析。
 
-可直接启动 Worker，配置来自 `VQ_SERVER`、`VQ_WORKER_TOKEN`、`VQ_NODE`（字母数字及 `_.-`，各节点应不同）、`VQ_ROOT`（不设置时为当前目录）。非回环 URL 必须为 HTTPS。测试专用 `VQ_MOCK=1` 会返回测试音，**不是语音**，只接独立测试库；`VQ_ONCE=1` 在处理一个任务后退出。`VQ_DEBUG=1` 输出本地 Python 诊断，可能含台词和路径。
+仅命令行测试用：`VQ_MOCK=1` 会返回测试音，**不是语音**，只接独立测试库；`VQ_ONCE=1` 在处理一个任务后退出。`VQ_DEBUG=1` 输出本地 Python 诊断，可能含台词和路径。
 
 ### 模型目录（复用原声笺环境）
 

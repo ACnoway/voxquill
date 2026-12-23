@@ -1,4 +1,6 @@
 bin/
+worker.json
+.worker-*.tmp
 data/
 .env
 .env.*

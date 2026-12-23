@@ -19,25 +19,29 @@ import (
 	"github.com/ACnoway/voxquill/internal/protocol"
 )
 
+var modelNames = []string{"CustomVoice", "VoiceDesign", "Base", "IndexTTS"}
+
+var ErrNoModels = errors.New("no installed TTS models found; check VQ_ROOT and VQ_MODELS")
+
 type engine struct {
-	root, temp string
-	models     []string
-	mock       bool
-	limit      int
-	idle       time.Duration
-	last       time.Time
-	model      *child
+	root, modelRoot, temp string
+	models                []string
+	mock                  bool
+	limit                 int
+	idle                  time.Duration
+	last                  time.Time
+	model                 *child
 }
 
-func newEngine(root string, mock bool) (*engine, error) {
-	e := &engine{root: root, temp: filepath.Join(root, "cache", "tmp"), mock: mock}
-	for _, name := range []string{"CustomVoice", "VoiceDesign", "Base", "IndexTTS"} {
-		if mock || installed(root, name) {
+func newEngine(root, modelRoot string, mock bool) (*engine, error) {
+	e := &engine{root: root, modelRoot: modelRoot, temp: filepath.Join(root, "cache", "tmp"), mock: mock}
+	for _, name := range modelNames {
+		if mock || missingPath(root, modelRoot, name) == "" {
 			e.models = append(e.models, name)
 		}
 	}
 	if len(e.models) == 0 {
-		return nil, errors.New("no installed TTS models found; check VQ_ROOT")
+		return nil, ErrNoModels
 	}
 	if err := os.MkdirAll(e.temp, 0700); err != nil {
 		return nil, errors.New("cannot create worker temporary directory")
@@ -148,7 +152,7 @@ func (e *engine) synthesize(ctx context.Context, t *protocol.Task, dir, ref, pat
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		model, err := startChild(ctx, e.root, e.temp, r.Model)
+		model, err := e.startChild(ctx, r.Model)
 		if err != nil {
 			return err
 		}
