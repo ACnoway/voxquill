@@ -69,12 +69,36 @@ unset pass
 右上角显示实时状态：绿色表示已连接，橙色时请查看状态文字与「运行记录」。记录保留本次打开窗口以来最近 50 条消息，不写入配置文件。右侧声波是品牌图案，不代表实时音量。
 
 1. 将新版 `voxquill-worker-windows-amd64.zip` 解压到自己有写权限的目录，双击根目录的 `voxquill-worker.exe`。也可单独使用 EXE，无需安装 GUI 运行库。只构建 Worker：在仓库根目录执行 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/voxquill-worker.exe ./cmd/worker`（Bash）。
-2. 在「运行目录」点「浏览」，选择含 `envs`、`apps` 的受信任目录，例如 `F:\tts`。在「模型目录」选择**包含 `qwen3` 或 `index-tts` 的那一层**，例如 `D:\语音模型`，留空使用 `F:\tts\models`。点「检查模型」查看每种模型是否已找到或首个缺失的路径。只检查文件，不验证 CUDA，不会下载或搬移权重。
-3. 填写主控地址（例如 `https://tts.example.com`，仅回环地址可用 HTTP）、区分大小写的节点名称和节点令牌，**不是登录密码或个人 API Key**。点「保存并启动」，看到「在线，等待任务」即连接成功。点「停止节点」或关闭窗口会中断当前任务并释放模型；工作台离线状态最多约延迟 40 秒。
+2. **运行目录**选含 `envs`、`apps` 的受信任目录，例如 `F:\tts`。如果 EXE 在 `F:\tts\voxquill\bin`，可点「查找环境」从程序目录逐层向上查找，确认后填入。若提示缺少 `...\bin\envs\qwen3\Scripts\python.exe`，先检查这里，不必重新下载模型。
+3. **模型库**可选其他程序共用的目录（如 `D:\AI\models`），留空用运行目录下的 `models`。点「模型管理」可按模型浏览已有权重或下载，详见下文。「检查模型」分别显示运行环境缺项和每个权重目录；只检查本地文件，不联网、不执行 Python、不验证依赖与 CUDA。
+4. 填写主控地址（例如 `https://tts.example.com`，仅回环地址可用 HTTP）、区分大小写的节点名称和节点令牌，**不是登录密码或个人 API Key**。点「保存并启动」，看到「在线，等待任务」即连接成功。点「停止节点」或关闭窗口会中断当前任务并释放模型；工作台离线状态最多约延迟 40 秒。
 
 「保存配置」可只保存、不启动。设置保存在 **EXE 同目录的 `worker.json`**，不依赖快捷方式的工作目录。程序目录及子目录自动存为相对路径（`.` 表示程序目录），外部位置存为绝对路径。要整体搬迁，可将 EXE 放在 `envs` 旁，运行目录填 `.`，模型放在 `models` 下；换电脑后仍须检查 Python 环境、路径和 CUDA。缓存留在运行目录的 `cache` 下。升级时只需替换 EXE。
 
 默认不保存令牌。勾选「在此电脑记住令牌」后，使用 Windows DPAPI 加密，绑定当前用户、主控地址和节点名；换电脑或账号后请重新输入。取消勾选并保存可清除已记住的令牌。不要分享 `worker.json`，不要使用来源不明的配置、Python 环境或模型。
+
+### 共用模型库与按需下载
+
+停止节点后打开「模型管理」。**已有模型不必复制、改名或下载**：在对应行选包含 `config.json`（IndexTTS 为 `config.yaml`）的具体文件夹，例如将 Base 指向另一程序的 `E:\voices\clone`，其余行留空自动查找。点「刷新」查看解析结果，再点「应用目录」→ 主窗口「保存配置」。单独指定的路径优先，找不到也不会偷偷切到别处；清空该行即可恢复自动。`worker.json` 示例片段：
+
+```json
+{
+  "root": "F:\\tts",
+  "models": "D:\\AI\\models",
+  "model_dirs": { "Base": "E:\\voices\\clone", "IndexTTS": "D:\\IndexTTS\\checkpoints" }
+}
+```
+
+自动模式优先选文件齐全的目录：旧版 `qwen3\Base`、`index-tts\2.5` 等 → `组织\仓库名` → `仓库名` → `Base`、`CustomVoice`、`VoiceDesign`、`IndexTTS` → 模型库自身（Qwen 按 `tts_model_type` 识别，IndexTTS 按 `config.yaml` 和 `gpt.pth` 识别）→ Hugging Face Hub 缓存中的 `models--组织--仓库名\snapshots\<refs/main 指向的版本>`。其他快照可直接指定到具体文件夹。只查上述位置，不递归扫描硬盘。检查与启动使用同一规则，只有运行环境和权重文件都找到的模型才会接单。
+
+**没有权重也可直接下载**，无需先配置 Python、GPU、主控或令牌。在对应行点「下载」，确认来源、目录和所需空间。默认补齐识别到的残缺目录；全新安装按下表落盘。也可在该行选独立空目录。保存的是普通模型文件，可直接供其他兼容程序读取。
+
+| 模型 | 新下载的默认位置（相对模型库） | 约占空间 |
+| --- | --- | ---: |
+| Base / CustomVoice / VoiceDesign | `Qwen\Qwen3-TTS-12Hz-1.7B-Base` 等，后缀对应所选模型 | 每种 4.6 GB |
+| IndexTTS | `IndexTeam\IndexTTS-2.5`，含 `qwen0.6bemo4-merge` 和 `hf_cache` | 8.3 GB |
+
+下载仅访问 Hugging Face 及其下载服务（可设 `HTTPS_PROXY`）；IndexTTS 还会从 NVIDIA、FunASR、Facebook 仓库获取 BigVGAN、CAMPPlus 和 W2V-BERT 配套文件。请先核对各模型许可。每次按仓库版本和[固定文件清单](internal/node/models.go)下载，核对大小及 LFS SHA-256 / Git blob ID。已有同名文件不一致会停止，不覆盖、不删除，请另选空目录。取消或失败保留已完成的文件，重试会校验并跳过它们；未完成的单个文件重新下载。不要将多个模型下载到同一个具体目录，也不要往第三方管理的缓存快照里补文件。
 
 ### 命令行与无人值守
 
@@ -86,11 +110,21 @@ $env:VQ_MODELS = 'D:\语音模型'
 
 按提示输入节点令牌，Ctrl+C 退出。Windows 使用 `--cli` 或无参数且同时设置 `VQ_SERVER` 和 `VQ_WORKER_TOKEN` 时按原方式无界面运行；`--gui` 强制打开窗口。Linux 始终使用命令行。命令行不读写 `worker.json`，使用 `VQ_SERVER`、`VQ_WORKER_TOKEN`、`VQ_NODE`（字母数字及 `_.-`，各节点应不同）、`VQ_ROOT`（直接运行默认当前目录）、`VQ_MODELS`（默认 `VQ_ROOT/models`）；相对路径按当前工作目录解析。
 
+命令行也可以单独检查或下载，不会启动节点。`VQ_MODEL_BASE`、`VQ_MODEL_CUSTOMVOICE`、`VQ_MODEL_VOICEDESIGN`、`VQ_MODEL_INDEXTTS` 分别指定各模型的具体文件夹，优先于共享库 `VQ_MODELS`，启动时同样有效。例如：
+
+```powershell
+$env:VQ_ROOT = 'F:\tts'
+$env:VQ_MODELS = 'D:\AI\models'
+$env:VQ_MODEL_BASE = 'E:\voices\clone'  # 可选，不再自动拼接子目录
+.\voxquill-worker.exe --check-models
+.\voxquill-worker.exe --download CustomVoice  # 显式下载一种，不再弹窗确认
+```
+
 仅命令行测试用：`VQ_MOCK=1` 会返回测试音，**不是语音**，只接独立测试库；`VQ_ONCE=1` 在处理一个任务后退出。`VQ_DEBUG=1` 输出本地 Python 诊断，可能含台词和路径。
 
-### 模型目录（复用原声笺环境）
+### 推理环境（兼容原声笺目录）
 
-Worker 已内嵌 [两个模型适配器](engines)，不用运行 Python Web 服务。**不包含模型、第三方源码、Python 环境或 CUDA 驱动**。只安装一种模型也可接单。当前适配原有目录和依赖版本，不是通用自动安装器：
+Worker 已内嵌 [两个模型适配器](engines)，不用运行 Python Web 服务。**下载只提供权重及其配套文件，不安装第三方源码、Python 环境或 CUDA 驱动**。只需准备要用的那种模型及对应环境。以下为旧版布局示例，`models` 部分也可独立放置：
 
 ```text
 F:\tts\                              # VQ_ROOT

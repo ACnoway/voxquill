@@ -36,48 +36,6 @@ func paths(root, model string) launch {
 	return launch{python, script, cwd, venv}
 }
 
-// Use the same checkpoint directory for discovery and for the Python adapter.
-func modelDir(models, name string) string {
-	if name == "IndexTTS" {
-		return filepath.Join(models, "index-tts", "2.5")
-	}
-	return filepath.Join(models, "qwen3", name)
-}
-
-// CheckModels returns the first missing path per model, or an empty string
-// for models that can be advertised. It never runs Python or loads weights.
-func CheckModels(root, models string) map[string]string {
-	result := make(map[string]string)
-	for _, name := range modelNames {
-		result[name] = missingPath(root, models, name)
-	}
-	return result
-}
-
-func missingPath(root, models, name string) string {
-	p := paths(root, name)
-	if dir, err := os.Stat(p.cwd); err != nil || !dir.IsDir() {
-		return p.cwd
-	}
-	files := []string{"config.json", "model.safetensors"}
-	if name == "IndexTTS" {
-		files = []string{
-			"config.yaml", "codec.pth", "s2mel.pth", "gpt.pth", "qwen0.6bemo4-merge/model.safetensors",
-			"hf_cache/bigvgan/bigvgan_generator.pt", "hf_cache/campplus_cn_common.bin", "hf_cache/w2v-bert-2.0/model.safetensors",
-		}
-	}
-	if info, err := os.Stat(p.python); err != nil || !info.Mode().IsRegular() {
-		return p.python
-	}
-	for _, file := range files {
-		path := filepath.Join(modelDir(models, name), file)
-		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-			return path
-		}
-	}
-	return ""
-}
-
 func (p launch) environment(root, tmp string) []string {
 	var env []string
 	for _, pair := range os.Environ() {
@@ -130,7 +88,7 @@ func (e *engine) launchChild(ctx context.Context, name string) (*child, error) {
 	p := paths(e.root, name)
 	// The process outlives individual job contexts. exchange handles cancellation
 	// while the child is active; idle release sends EOF between jobs.
-	cmd := exec.Command(p.python, "-u", "-c", p.script, name, e.root, modelDir(e.modelRoot, name))
+	cmd := exec.Command(p.python, "-u", "-c", p.script, name, e.root, e.modelDirs[name])
 	cmd.Dir = p.cwd
 	cmd.Env = p.environment(e.root, e.temp)
 	// Opt-in local diagnostics only: Python logs may include the submitted text.

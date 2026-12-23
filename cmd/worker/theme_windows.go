@@ -88,6 +88,7 @@ type dashboard struct {
 	fields []input
 	name   *wui.EditLine
 	status node.Status
+	custom bool
 }
 
 func newDashboard(win *wui.Window) *dashboard {
@@ -135,7 +136,11 @@ func newDashboard(win *wui.Window) *dashboard {
 			text(90, y+1, heading, title, deep)
 		}
 		section(116, "01", "本地环境")
-		text(48, 259, small, `模型目录留空时使用运行目录下的 models 文件夹。`, muted)
+		hint := "模型库留空用运行目录下的 models；可在「模型管理」单独指定。"
+		if d.custom {
+			hint = "已设置独立模型目录，优先于模型库。可在「模型管理」修改。"
+		}
+		text(48, 259, small, hint, muted)
 		c.Line(48, 294, 506, 294, line)
 		section(315, "02", "连接主控")
 		for _, field := range d.fields {

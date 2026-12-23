@@ -29,6 +29,7 @@ var (
 type Config struct {
 	Server, Token, Name string
 	Root, ModelRoot     string
+	ModelDirs           map[string]string
 	Mock, Once          bool
 	Status              func(Status)
 }
@@ -66,12 +67,20 @@ func validToken(s string) bool {
 	}) < 0
 }
 
-func envConfig() Config {
-	return Config{
-		Server: os.Getenv("VQ_SERVER"), Token: os.Getenv("VQ_WORKER_TOKEN"), Name: os.Getenv("VQ_NODE"),
-		Root: os.Getenv("VQ_ROOT"), ModelRoot: os.Getenv("VQ_MODELS"),
-		Mock: os.Getenv("VQ_MOCK") == "1", Once: os.Getenv("VQ_ONCE") == "1",
+// LocalConfig reads only local settings, without server credentials.
+func LocalConfig() Config {
+	cfg := Config{Root: os.Getenv("VQ_ROOT"), ModelRoot: os.Getenv("VQ_MODELS"), ModelDirs: make(map[string]string)}
+	for _, s := range catalog {
+		cfg.ModelDirs[s.name] = os.Getenv("VQ_MODEL_" + strings.ToUpper(s.name))
 	}
+	return cfg
+}
+
+func envConfig() Config {
+	cfg := LocalConfig()
+	cfg.Server, cfg.Token, cfg.Name = os.Getenv("VQ_SERVER"), os.Getenv("VQ_WORKER_TOKEN"), os.Getenv("VQ_NODE")
+	cfg.Mock, cfg.Once = os.Getenv("VQ_MOCK") == "1", os.Getenv("VQ_ONCE") == "1"
+	return cfg
 }
 
 func (cfg Config) newWorker() (*worker, error) {
@@ -92,14 +101,7 @@ func (cfg Config) newWorker() (*worker, error) {
 	if err != nil {
 		return nil, errors.New("invalid VQ_ROOT")
 	}
-	models := filepath.Join(root, "models")
-	if cfg.ModelRoot != "" {
-		models, err = filepath.Abs(cfg.ModelRoot)
-		if err != nil {
-			return nil, errors.New("invalid VQ_MODELS")
-		}
-	}
-	e, err := newEngine(root, models, cfg.Mock)
+	e, err := newEngine(root, cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -19,25 +19,35 @@ import (
 	"github.com/ACnoway/voxquill/internal/protocol"
 )
 
-var modelNames = []string{"CustomVoice", "VoiceDesign", "Base", "IndexTTS"}
-
-var ErrNoModels = errors.New("no installed TTS models found; check VQ_ROOT and VQ_MODELS")
+var ErrNoModels = errors.New("no usable TTS models; run --check-models to inspect runtimes and weights")
 
 type engine struct {
-	root, modelRoot, temp string
-	models                []string
-	mock                  bool
-	limit                 int
-	idle                  time.Duration
-	last                  time.Time
-	model                 *child
+	root, temp string
+	modelDirs  map[string]string
+	models     []string
+	mock       bool
+	limit      int
+	idle       time.Duration
+	last       time.Time
+	model      *child
 }
 
-func newEngine(root, modelRoot string, mock bool) (*engine, error) {
-	e := &engine{root: root, modelRoot: modelRoot, temp: filepath.Join(root, "cache", "tmp"), mock: mock}
-	for _, name := range modelNames {
-		if mock || missingPath(root, modelRoot, name) == "" {
-			e.models = append(e.models, name)
+func newEngine(root string, settings Config) (*engine, error) {
+	e := &engine{root: root, modelDirs: make(map[string]string), temp: filepath.Join(root, "cache", "tmp"), mock: settings.Mock}
+	if e.mock {
+		for _, spec := range catalog {
+			e.models = append(e.models, spec.name)
+		}
+	} else {
+		models, err := settings.InspectModels()
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range models {
+			if m.Ready() {
+				e.models = append(e.models, m.Name)
+				e.modelDirs[m.Name] = m.Dir
+			}
 		}
 	}
 	if len(e.models) == 0 {
@@ -50,7 +60,7 @@ func newEngine(root, modelRoot string, mock bool) (*engine, error) {
 		Chars int `json:"segment_chars"`
 		Idle  int `json:"idle_seconds"`
 	}{160, 300}
-	if !mock {
+	if !e.mock {
 		b, err := os.ReadFile(filepath.Join(root, "apps", "qwen3", "config.json"))
 		if (err != nil && !os.IsNotExist(err)) || (err == nil && json.Unmarshal(b, &cfg) != nil) {
 			return nil, errors.New("cannot read local TTS settings")

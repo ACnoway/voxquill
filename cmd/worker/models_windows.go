@@ -1,0 +1,227 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gonutz/w32/v2"
+	"github.com/gonutz/wui/v2"
+
+	"github.com/ACnoway/voxquill/internal/node"
+)
+
+func runtimeCandidate(dir string) bool {
+	for _, env := range []string{"qwen3", "index-tts"} {
+		if info, err := os.Stat(filepath.Join(dir, "envs", env, "Scripts", "python.exe")); err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
+}
+
+func manageModels(parent *wui.Window, dir string, s settings, apply func(map[string]string)) error {
+	win := wui.NewWindow()
+	win.SetTitle("模型管理 · VoxQuill")
+	win.SetResizable(false)
+	win.SetHasMaxButton(false)
+	win.SetInnerSize(818, 506)
+	win.SetPosition(parent.X()+(parent.Width()-win.Width())/2, parent.Y()+(parent.Height()-win.Height())/2)
+	win.SetBackground(desk)
+	win.SetOnMessage(func(_ uintptr, msg uint32, wp, _ uintptr) (bool, uintptr) {
+		if msg != w32.WM_CTLCOLORSTATIC {
+			return false, 0
+		}
+		dc := w32.HDC(wp)
+		w32.SetTextColor(dc, w32.COLORREF(deep))
+		w32.SetBkColor(dc, w32.COLORREF(desk))
+		w32.SetDCBrushColor(dc, w32.COLORREF(desk))
+		return true, uintptr(w32.GetStockObject(w32.DC_BRUSH))
+	})
+	label := func(text string, x, y, width int) *wui.Label {
+		l := wui.NewLabel()
+		l.SetBounds(x, y, width, 24)
+		l.SetText(text)
+		win.Add(l)
+		return l
+	}
+	button := func(text string, x, y, width int) *wui.Button {
+		b := wui.NewButton()
+		b.SetBounds(x, y, width, 32)
+		b.SetText(text)
+		win.Add(b)
+		return b
+	}
+	label("共享模型目录", 24, 16, 200).SetFont(font(uiFont, 18, true))
+	label("留空自动查找；也可指定含配置和权重的文件夹。清空后点「刷新」恢复自动。下载无需 Python 或节点令牌。", 24, 48, 775)
+	status := label("", 24, 374, 770)
+	bar := wui.NewProgressBar()
+	bar.SetBounds(24, 406, 770, 12)
+	win.Add(bar)
+	refresh := button("刷新", 24, 448, 92)
+	stop := button("取消下载", 548, 448, 106)
+	stop.SetEnabled(false)
+	save := button("应用目录", 664, 448, 130)
+	controls := []interface{ SetEnabled(bool) }{refresh, save}
+	edits := make(map[string]*wui.EditLine)
+	labels := make(map[string]*wui.Label)
+	read := func() map[string]string {
+		paths := make(map[string]string)
+		for name, e := range edits {
+			if path := strings.TrimSpace(e.Text()); path != "" {
+				paths[name] = path
+			}
+		}
+		return paths
+	}
+	inspect := func() ([]node.ModelStatus, error) {
+		cfg, err := s.localConfig(dir)
+		if err != nil {
+			return nil, err
+		}
+		return cfg.InspectModels()
+	}
+	update := func() []node.ModelStatus {
+		s.ModelDirs = read()
+		items, err := inspect()
+		if err != nil {
+			wui.MessageBoxError("目录无效", err.Error())
+			return nil
+		}
+		for _, m := range items {
+			state := "权重已找到"
+			if m.WeightProblem != "" {
+				state = m.WeightProblem
+			}
+			labels[m.Name].SetText(state + "  ·  " + portable(dir, m.Dir))
+		}
+		return items
+	}
+	refresh.SetOnClick(func() { update() })
+	save.SetOnClick(func() {
+		if update() != nil {
+			apply(s.ModelDirs)
+			win.Close()
+		}
+	})
+	items, err := inspect()
+	if err != nil {
+		return err
+	}
+	for i, m := range items {
+		y := 88 + 70*i
+		label(m.Name, 24, y+4, 108)
+		e := wui.NewEditLine()
+		e.SetBounds(138, y+2, 476, 28)
+		e.SetText(s.ModelDirs[m.Name])
+		win.Add(e)
+		edits[m.Name] = e
+		line := label("", 138, y+34, 656)
+		labels[m.Name] = line
+		e.SetOnTextChange(func() { line.SetText("目录已修改，点击「刷新」检查") })
+		browse := button("浏览", 624, y, 80)
+		browse.SetOnClick(func() {
+			picker := wui.NewFolderSelectDialog()
+			picker.SetTitle("选择 " + m.Name + " 的权重目录或空目录")
+			if ok, path := picker.Execute(win); ok && path != "" {
+				e.SetText(portable(dir, path))
+				update()
+			}
+		})
+		download := button("下载", 714, y, 80)
+		controls = append(controls, e, browse, download)
+		download.SetOnClick(func() {
+			current := update()
+			if current == nil {
+				return
+			}
+			model := current[i]
+			size := "约 4.6 GB"
+			if model.Name == "IndexTTS" {
+				size = "含 BigVGAN、CAMPPlus 和 W2V-BERT，约 8.3 GB"
+			}
+			prompt := fmt.Sprintf("从 Hugging Face 下载 %s（%s）到：\n%s\n\n请确认模型许可和可用空间。只补缺失文件，不覆盖已有文件，不安装 Python 或 CUDA。", model.Repo, size, model.Dir)
+			if !wui.MessageBoxYesNo("确认下载 · "+model.Name, prompt) {
+				return
+			}
+			for _, c := range controls {
+				c.SetEnabled(false)
+			}
+			status.SetText("正在获取文件清单…")
+			bar.SetValue(0)
+			runDownload(win, stop, model, func(p node.DownloadProgress) {
+				status.SetText(progressText(p))
+				bar.SetValue(float64(p.Done) / float64(p.Total))
+			}, func(err error) {
+				for _, c := range controls {
+					c.SetEnabled(true)
+				}
+				update()
+				switch {
+				case err == nil:
+					status.SetText(model.Name + " 权重已就绪。请应用目录，回主窗口保存配置并检查运行环境。")
+				case errors.Is(err, context.Canceled):
+					status.SetText("已取消，已完成的文件保留。")
+				default:
+					status.SetText("下载失败，已完成的文件保留。")
+					wui.MessageBoxError("下载失败", err.Error())
+				}
+			})
+		})
+	}
+	win.SetOnShow(func() {
+		for _, l := range labels {
+			h := w32.HWND(l.Handle())
+			w32.SetWindowLongPtr(h, w32.GWL_STYLE, w32.GetWindowLongPtr(h, w32.GWL_STYLE)|w32.SS_NOPREFIX|w32.SS_PATHELLIPSIS)
+		}
+		update()
+		status.SetText("下载使用 Hugging Face 官方仓库；仅补缺，不覆盖共享文件。")
+	})
+	return win.ShowModal()
+}
+
+// Keep all native controls on the window thread. A close request waits for
+// cancellation and temporary-file cleanup, just like stopping a worker.
+func runDownload(win *wui.Window, stop *wui.Button, model node.ModelStatus, progress func(node.DownloadProgress), done func(error)) {
+	const update = w32.WM_APP + 2
+	hwnd := w32.HWND(win.Handle())
+	ctx, cancel := context.WithCancel(context.Background())
+	closing := false
+	stop.SetEnabled(true)
+	stop.SetOnClick(func() { stop.SetEnabled(false); cancel() })
+	win.SetOnCanClose(func() bool { closing = true; cancel(); return false })
+	events := make(chan func(), 4)
+	base := win.OnMessage()
+	win.SetOnMessage(func(h uintptr, msg uint32, wp, lp uintptr) (bool, uintptr) {
+		if msg != update {
+			return base(h, msg, wp, lp)
+		}
+		select {
+		case event := <-events:
+			event()
+		default:
+		}
+		return true, 0
+	})
+	post := func(f func()) {
+		events <- f
+		w32.PostMessage(hwnd, update, 0, 0)
+	}
+	go func() {
+		err := model.Download(ctx, func(p node.DownloadProgress) { post(func() { progress(p) }) })
+		post(func() {
+			cancel()
+			stop.SetEnabled(false)
+			win.SetOnCanClose(nil)
+			win.SetOnMessage(base)
+			if closing {
+				win.Close()
+				return
+			}
+			done(err)
+		})
+	}()
+}

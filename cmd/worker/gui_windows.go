@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -58,6 +57,7 @@ func showWindow(dir string) error {
 	win.SetInnerSize(windowW, windowH)
 	win.SetPosition(max(0, (w32.GetSystemMetrics(w32.SM_CXSCREEN)-win.Width())/2), max(0, (w32.GetSystemMetrics(w32.SM_CYSCREEN)-win.Height())/2))
 	d := newDashboard(win)
+	d.custom = len(s.ModelDirs) > 0
 	var inputs []interface{ SetEnabled(bool) }
 	var styles []func()
 	button := func(text string, x, y, w, h int, style buttonStyle) *wui.Button {
@@ -91,7 +91,7 @@ func showWindow(dir string) error {
 		return e
 	}
 	root := directory("运行目录", s.Root, "选择包含 envs、apps 的目录", 160)
-	models := directory("模型目录", s.Models, "选择包含 qwen3 或 index-tts 的目录", 210)
+	models := directory("模型库", s.Models, "选择共享模型库或模型目录", 210)
 	server := field("主控地址", s.Server, "https://tts.example.com", 360, 380)
 	name := field("节点名称", s.Node, "与主控中的节点名称一致", 410, 380)
 	d.name = name
@@ -124,7 +124,10 @@ func showWindow(dir string) error {
 		showScroll.Call(output.Handle(), sbVert, scroll)
 		output.SetCursorPosition(len([]rune(lines)))
 	}
-	check := button("检查模型", 410, 112, 96, 34, checkButton)
+	find := button("查找环境", 206, 112, 94, 34, checkButton)
+	manage := button("模型管理", 309, 112, 94, 34, checkButton)
+	check := button("检查模型", 412, 112, 94, 34, checkButton)
+	inputs = append(inputs, find, manage)
 	save := button("保存配置", 550, 520, 120, 48, saveButton)
 	start := button("保存并启动", 682, 520, 208, 48, startButton)
 	start.SetFont(font(uiFont, 15, true))
@@ -148,29 +151,48 @@ func showWindow(dir string) error {
 	})
 	read := func() settings {
 		return settings{
-			Root: strings.TrimSpace(root.Text()), Models: strings.TrimSpace(models.Text()),
+			Root: strings.TrimSpace(root.Text()), ModelDirs: s.ModelDirs, Models: strings.TrimSpace(models.Text()),
 			Server: strings.TrimSpace(server.Text()), Node: strings.TrimSpace(name.Text()),
 		}
 	}
+	find.SetOnClick(func() {
+		for path := dir; ; path = filepath.Dir(path) {
+			if runtimeCandidate(path) {
+				if wui.MessageBoxYesNo("查找运行环境", "仅使用可信目录，启动时将执行其中的 Python。\n使用以下运行目录？\n"+path) {
+					root.SetText(portable(dir, path))
+				}
+				return
+			}
+			if filepath.Dir(path) == path {
+				break
+			}
+		}
+		wui.MessageBoxInfo(title, "程序目录及上级目录未找到运行环境，请浏览选择包含 envs 的目录。")
+	})
+	manage.SetOnClick(func() {
+		if err := manageModels(win, dir, read(), func(paths map[string]string) {
+			s.ModelDirs = paths
+			d.custom = len(paths) > 0
+			d.Paint()
+			report("模型目录已应用，点击「保存配置」保留设置。")
+		}); err != nil {
+			wui.MessageBoxError(title, err.Error())
+		}
+	})
 	check.SetOnClick(func() {
-		root, models, err := read().paths(dir)
+		cfg, err := read().localConfig(dir)
 		if err != nil {
 			wui.MessageBoxError(title, err.Error())
 			return
 		}
-		var lines []string
-		count := 0
-		for model, missing := range node.CheckModels(root, models) {
-			if missing == "" {
-				count++
-				lines = append(lines, model+"：已找到")
-			} else {
-				lines = append(lines, model+"：缺少或无法访问 "+missing)
-			}
+		items, err := cfg.InspectModels()
+		if err != nil {
+			wui.MessageBoxError(title, err.Error())
+			return
 		}
-		slices.Sort(lines)
-		report(fmt.Sprintf("模型检查完成 · 找到 %d 种模型", count))
-		wui.MessageBoxInfo("模型文件检查 · 只需一种可用", strings.Join(lines, "\n\n"))
+		text, count := modelReport(items)
+		report(fmt.Sprintf("模型检查完成 · %d 种可用", count))
+		wui.MessageBoxInfo("模型检查 · 运行环境与权重", text)
 	})
 	persist := func(s settings) error {
 		if remember.Checked() {
@@ -191,20 +213,20 @@ func showWindow(dir string) error {
 	})
 	start.SetOnClick(func() {
 		s := read()
-		cfg := node.Config{Server: s.Server, Name: s.Node, Token: strings.TrimSpace(token.Text())}
+		cfg, err := s.localConfig(dir)
+		if err != nil {
+			wui.MessageBoxError(title, err.Error())
+			return
+		}
+		cfg.Server, cfg.Name, cfg.Token = s.Server, s.Node, strings.TrimSpace(token.Text())
 		if cfg.Server == "" || cfg.Name == "" || cfg.Token == "" {
 			wui.MessageBoxWarning(title, "请填写主控地址、节点名称和节点令牌。")
 			return
 		}
-		root, models, err := s.paths(dir)
-		if err == nil {
-			err = persist(s)
-		}
-		if err != nil {
+		if err := persist(s); err != nil {
 			wui.MessageBoxError("保存失败", err.Error())
 			return
 		}
-		cfg.Root, cfg.ModelRoot = root, models
 		for _, c := range inputs {
 			c.SetEnabled(false)
 		}

@@ -11,11 +11,12 @@ import (
 // Desktop settings are anchored at the executable, never the shortcut's cwd.
 // Plaintext credentials and test/debug flags are not part of this format.
 type settings struct {
-	Server    string `json:"server"`
-	Node      string `json:"node"`
-	Root      string `json:"root"`
-	Models    string `json:"models"`
-	Protected []byte `json:"token_dpapi,omitempty"`
+	Server    string            `json:"server"`
+	Node      string            `json:"node"`
+	Root      string            `json:"root"`
+	Models    string            `json:"models"`
+	ModelDirs map[string]string `json:"model_dirs,omitempty"`
+	Protected []byte            `json:"token_dpapi,omitempty"`
 }
 
 func loadSettings(dir string) (settings, error) {
@@ -62,10 +63,31 @@ func portable(dir, path string) string {
 	return path
 }
 
+func (s settings) modelPaths(dir string) (map[string]string, error) {
+	paths := make(map[string]string)
+	for name, path := range s.ModelDirs {
+		if path = strings.TrimSpace(path); path != "" {
+			abs, err := resolve(dir, path)
+			if err != nil {
+				return nil, err
+			}
+			paths[name] = abs
+		}
+	}
+	return paths, nil
+}
+
 func (s settings) save(dir string) error {
 	root, models, err := s.paths(dir)
 	if err != nil {
 		return err
+	}
+	s.ModelDirs, err = s.modelPaths(dir)
+	if err != nil {
+		return err
+	}
+	for name, path := range s.ModelDirs {
+		s.ModelDirs[name] = portable(dir, path)
 	}
 	s.Root = portable(dir, root)
 	if s.Models != "" {

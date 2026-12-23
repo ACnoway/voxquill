@@ -40,6 +40,23 @@ func TestPortableSettings(t *testing.T) {
 	}
 }
 
+func TestPortableOverrides(t *testing.T) {
+	dir, external := t.TempDir(), t.TempDir()
+	s := settings{ModelDirs: map[string]string{"Base": filepath.Join(dir, "我的模型"), "CustomVoice": external, "IndexTTS": " "}}
+	if err := s.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadSettings(dir)
+	if err != nil || len(got.ModelDirs) != 2 || got.ModelDirs["Base"] != "我的模型" || got.ModelDirs["CustomVoice"] != external {
+		t.Fatalf("portable paths: %v, %v", got, err)
+	}
+	moved := t.TempDir()
+	cfg, err := got.localConfig(moved)
+	if err != nil || cfg.ModelDirs["Base"] != filepath.Join(moved, "我的模型") || cfg.ModelDirs["CustomVoice"] != external {
+		t.Fatalf("relocation: %v, %v", cfg.ModelDirs, err)
+	}
+}
+
 func TestBrokenSettingsDoNotReset(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "worker.json"), []byte("{"), 0600); err != nil {
