@@ -43,3 +43,13 @@ CREATE TABLE IF NOT EXISTS jobs (
 CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs(owner,seq DESC);
 CREATE INDEX IF NOT EXISTS jobs_ready ON jobs(seq) WHERE state='queued';
 CREATE INDEX IF NOT EXISTS running_jobs ON jobs(deadline) WHERE state='running';
+
+-- An existing PostgreSQL installation has no trusted role information.
+-- Never promote an arbitrary old account automatically.
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS admin boolean NOT NULL DEFAULT false;
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS disabled boolean NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS worker_keys (
+ name text PRIMARY KEY,
+ digest bytea NOT NULL UNIQUE
+);

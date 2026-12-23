@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/zip"
+	"database/sql"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,10 +12,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/ACnoway/voxquill/internal/wav"
-	"github.com/jackc/pgx/v5"
 )
 
-// Only server-generated random IDs read from PostgreSQL are used as filenames.
+// Only server-generated random IDs read from the database are used as filenames.
 func (a *App) path(id string) string { return filepath.Join(a.dir, id+".wav") }
 func (a *App) serve(w http.ResponseWriter, r *http.Request, id string) error {
 	w.Header().Set("Content-Type", "audio/wav")
@@ -23,7 +23,7 @@ func (a *App) serve(w http.ResponseWriter, r *http.Request, id string) error {
 }
 func (a *App) result(r *http.Request, id string) (string, error) {
 	var file string
-	err := a.db.QueryRow(r.Context(), `SELECT artifact FROM jobs WHERE id=$1 AND owner=$2 AND state='done'`, id, r.PathValue("owner")).Scan(&file)
+	err := a.db.QueryRowContext(r.Context(), `SELECT artifact FROM jobs WHERE id=$1 AND owner=$2 AND state='done'`, id, r.PathValue("owner")).Scan(&file)
 	return file, err
 }
 func (a *App) audio(w http.ResponseWriter, r *http.Request) error {
@@ -35,7 +35,7 @@ func (a *App) audio(w http.ResponseWriter, r *http.Request) error {
 }
 func (a *App) voiceAudio(w http.ResponseWriter, r *http.Request) error {
 	var id string
-	err := a.db.QueryRow(r.Context(), `SELECT id FROM voices WHERE id=$1 AND owner=$2`, r.PathValue("id"), r.PathValue("owner")).Scan(&id)
+	err := a.db.QueryRowContext(r.Context(), `SELECT id FROM voices WHERE id=$1 AND owner=$2`, r.PathValue("id"), r.PathValue("owner")).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -55,12 +55,20 @@ func (v *Voice) valid() bool {
 	return v.Name != "" && utf8.ValidString(text) && !strings.ContainsRune(text, 0) && utf8.RuneCountInString(v.Name) <= 60 && utf8.RuneCountInString(v.Transcript) <= 2000
 }
 func (a *App) voices(w http.ResponseWriter, r *http.Request) error {
-	rows, err := a.db.Query(r.Context(), `SELECT id,name,transcript FROM voices WHERE owner=$1 ORDER BY created_at DESC`, r.PathValue("owner"))
+	rows, err := a.db.QueryContext(r.Context(), `SELECT id,name,transcript FROM voices WHERE owner=$1 ORDER BY created_at DESC`, r.PathValue("owner"))
 	if err != nil {
 		return err
 	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Voice])
-	if err != nil {
+	defer rows.Close()
+	list := make([]Voice, 0)
+	for rows.Next() {
+		var v Voice
+		if err := rows.Scan(&v.ID, &v.Name, &v.Transcript); err != nil {
+			return err
+		}
+		list = append(list, v)
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
 	return ok(w, list)
@@ -74,12 +82,16 @@ func (a *App) editVoice(w http.ResponseWriter, r *http.Request) error {
 	if !v.valid() {
 		return bad("音色名称或参考文本无效")
 	}
-	tag, err := a.db.Exec(r.Context(), `UPDATE voices SET name=$3,transcript=$4 WHERE id=$1 AND owner=$2`, v.ID, r.PathValue("owner"), v.Name, v.Transcript)
+	tag, err := a.db.ExecContext(r.Context(), `UPDATE voices SET name=$1,transcript=$2 WHERE id=$3 AND owner=$4`, v.Name, v.Transcript, v.ID, r.PathValue("owner"))
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
-		return pgx.ErrNoRows
+	n, err := tag.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return sql.ErrNoRows
 	}
 	return ok(w, v)
 }
@@ -129,7 +141,7 @@ func (a *App) addVoice(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
-	_, err = a.db.Exec(r.Context(), `INSERT INTO voices(id,owner,name,transcript) VALUES($1,$2,$3,$4)`, v.ID, r.PathValue("owner"), v.Name, v.Transcript)
+	_, err = a.db.ExecContext(r.Context(), `INSERT INTO voices(id,owner,name,transcript) VALUES($1,$2,$3,$4)`, v.ID, r.PathValue("owner"), v.Name, v.Transcript)
 	if err != nil {
 		return err
 	}

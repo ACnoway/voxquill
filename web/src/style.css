@@ -62,7 +62,9 @@ header { background: #fffefad9; border-bottom: 1px solid #183f3517 }
 #status i { width: 7px; height: 7px; border-radius: 50%; background: #de8445; box-shadow: 0 0 0 4px #ee89421a }
 #status.online { color: var(--green) }
 #status.online i { background: #219872; box-shadow: 0 0 0 4px #21987216 }
-#logout span { white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis }
+#open-settings span { white-space: nowrap; max-width: 9rem; overflow: hidden; text-overflow: ellipsis }
+#open-settings, #logout { flex-shrink: 0; min-height: 38px }
+@media (max-width: 960px) { #open-settings span { display: none } }
 .sync { color: #a34722; padding: 10px; background: #fff0de; overflow-wrap: anywhere }
 .desk { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(380px, 1fr); gap: 22px; padding-top: 25px; align-items: start }
 .rack { display: grid; min-width: 0; grid-template-columns: 100%; gap: 20px }
@@ -190,8 +192,8 @@ fieldset { border: 0; padding: 0; margin-top: 18px; display: grid; gap: 15px; mi
 #file { width: 100%; font-weight: 400 }
 #file::file-selector-button { background: white; color: var(--deep); border: 0; border-radius: 5px; padding: 7px 10px; margin-right: 12px; cursor: pointer }
 .entrance { min-height: 100dvh; display: grid; place-items: center; padding: 32px 16px }
-.gate { width: min(840px,100%); padding: 0; display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; box-shadow: 0 30px 100px #183e3112 }
-.cover, #login { display: flex; flex-direction: column; padding: clamp(32px,4vw,54px); gap: 22px }
+.gate { width: min(840px,100%); min-width: 0; padding: 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); overflow: hidden; box-shadow: 0 30px 100px #183e3112 }
+.cover, .gate form { display: flex; flex-direction: column; padding: clamp(32px,4vw,54px); gap: 22px }
 .cover { justify-content: space-between }
 .cover .brand { color: white }
 .cover img { box-shadow: 0 0 0 1px #ffffff5a; border-radius: 13px }
@@ -200,10 +202,16 @@ fieldset { border: 0; padding: 0; margin-top: 18px; display: grid; gap: 15px; mi
 .cover-lines i:nth-child(-n+20) { background: var(--warm) }
 .cover small { letter-spacing: .17em; color: #b2daca; font-size: 11px }
 .cover h1 { font: 600 41px/1.35 'Songti SC', SimSun, serif; letter-spacing: .09em; margin-top: 8px }
-#login { justify-content: center }
-#login h2 { font-size: 25px }
-#login p { color: var(--muted); margin: -16px 0 8px }
-#login button { margin-top: 4px }
+.gate form { justify-content: center; min-width: 0 }
+.gate h2 { font-size: 25px }
+.gate p { color: var(--muted); margin: -16px 0 8px }
+.gate button { margin-top: 4px }
+#setup { gap: 14px; padding-block: 28px }
+#setup p { margin: -8px 0 3px }
+#setup label { gap: 5px }
+#setup small { font-weight: 400 }
+.setup-help { margin-top: -8px }
+.setup-help code { display: block; padding: 9px 12px; margin-top: 5px; color: var(--deep); background: var(--mint); border-radius: 8px; overflow-wrap: anywhere; user-select: all }
 
 @media (max-width: 1040px) {
   .desk { gap: 16px; grid-template-columns: minmax(0,1.29fr) minmax(350px,1fr) }
@@ -228,13 +236,20 @@ fieldset { border: 0; padding: 0; margin-top: 18px; display: grid; gap: 15px; mi
   .cover { padding: 28px; align-items: center; flex-direction: row }
   .cover-lines { width: 34%; height: 53px }
   .cover > div:last-child { display: none }
-  #login { padding: 28px }
-  .bar .brand span, #logout span { display: none }
+  .gate form, .cover { padding: clamp(16px, 6vw, 28px) }
+  .gate input { font-size: 16px }
+  .bar .brand span { display: none }
   #openlib { padding-inline: 9px }
   .bar .brand { font-size: 20px; gap: 6px }
   .bar img { width: 33px; height: 33px }
-  #logout { padding: 6px 4px }
+  #open-settings, #logout { padding: 6px; width: 38px }
   #sliders { grid-template-columns: 1fr 1fr }
+}
+@media (max-width: 410px) {
+  .bar { display: grid; grid-template-columns: 1fr auto auto auto; padding-block: 9px }
+  .bar .brand { grid-area: 1 / 1 }
+  .bar #status { grid-area: 2 / 1; margin-left: 5px }
+  .bar button { grid-row: 1 / 3 }
 }
 @media (max-width: 510px) {
   :root { --pad: 15px }

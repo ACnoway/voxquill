@@ -4,30 +4,55 @@
 
 ```text
 浏览器 / API 客户端 ──HTTPS──▶ Caddy ──▶ Go Server + 内嵌 Vue 3 工作台
-                                            ├── PostgreSQL（账号、队列、元数据）
+                                            ├── SQLite / PostgreSQL（账号、队列、元数据）
 Windows Go Worker ─────HTTPS 主动拉取────────▶ └── 私有音频卷
     └── 本地进程管道 ──▶ Qwen3-TTS / IndexTTS 2.5（Python + CUDA）
 ```
 
 - Qwen3 预设音色、声音设计、参考音色克隆，IndexTTS 参考情绪、八维情绪和文字描述；双模型 A/B 试听、参数复用、逐行批量、TXT、WAV 和 ZIP 导出。
-- 单活跃任务/Worker；按模型能力 FIFO 领取，PostgreSQL `SKIP LOCKED` 防止重复领取。空闲轮询 3 秒，约 12 秒续租，90 秒无续租后回收，失联累计 3 次标记失败。取消立即使租约失效，旧 Worker 不能覆盖结果。**恢复粒度是一条任务，不是单个分段**；断线可能重复计算。
-- 多账号数据隔离，默认无注册。账号由服务器管理员通过 CLI 创建。24 小时 HttpOnly 会话、独立用户 API Key、独立 Worker 凭据。任务文本、参考音色和成品保存在主控，只有领取该任务的受信任节点可下载对应参考音频。
+- 单活跃任务/Worker；按模型能力 FIFO 领取，SQLite 原子更新 / PostgreSQL `SKIP LOCKED` 防止重复领取。空闲轮询 3 秒，约 12 秒续租，90 秒无续租后回收，失联累计 3 次标记失败。取消立即使租约失效，旧 Worker 不能覆盖结果。**恢复粒度是一条任务，不是单个分段**；断线可能重复计算。
+- 多账号数据隔离，默认无注册。管理员通过网页创建、停用用户和重置密码。24 小时 HttpOnly 会话、独立用户 API Key、独立 Worker 凭据。任务文本、参考音色和成品保存在主控，只有领取该任务的受信任节点可下载对应参考音频。
 
-## 1. 启动主控（Linux、Docker Compose v2、OpenSSL）
+## 1. 启动主控（Linux、Docker Compose v2）
 
-从仓库根目录执行。首次初始化会创建私有 `.env`，不要提交、转发或覆盖它。
+### 默认 SQLite，单容器
+
+从 [Releases](https://github.com/ACnoway/voxquill/releases/tag/v0.1.0) 下载 `compose.yaml` 到一个新目录，或执行：
 
 ```bash
-sh scripts/init.sh
-# 默认仅本机访问。使用域名时先改 .env 中的 VQ_ORIGIN，例如 https://tts.example.com（无尾斜线）
-docker compose up -d --build --wait
-# Bash；密码 12–72 字节，仅由标准输入传入
+mkdir -p voxquill && cd voxquill
+curl -fL https://github.com/ACnoway/voxquill/releases/download/v0.1.0/compose.yaml -o compose.yaml
+docker compose up -d --wait
+docker compose exec server cat /data/setup-token
+```
+
+镜像 `ghcr.io/acnoway/voxquill:v0.1.0` 支持 linux/amd64 和 linux/arm64。无需 `.env` 或外部数据库。访问 `http://127.0.0.1:8090`，输入上面读取的初始化码，创建管理员。初始化码仅保存在私有卷中，首次创建账号后失效；尚未初始化时，重启会更换初始化码。**不要公开初始化码**。密码 12–72 字节。登录限制为每分钟全局最多 20 次尝试。
+
+SQLite 位于 `/data/voxquill.db`，启用 WAL、外键、10 秒忙等待和版本化建表。音频和数据库共用 `audio` 命名卷，容器以非 root 用户运行。SQLite 只用于单主控本地盘，勿将数据库放到共享网络文件系统。自定义配置见 [.env.example](.env.example)。
+
+### 可选 PostgreSQL
+
+新装可同时下载 `compose.postgres.yaml`，用以下方式生成 `.env`（仅首次，绝不覆盖已有文件）：
+
+```bash
+curl -fL https://github.com/ACnoway/voxquill/releases/download/v0.1.0/compose.postgres.yaml -o compose.postgres.yaml
+# 在空目录里使用 Bash；已有 .env 请手动合并配置，保留原密码。
+(umask 077; set -eC; pw=$(openssl rand -hex 32); echo "COMPOSE_FILE=compose.yaml:compose.postgres.yaml" > .env; echo "POSTGRES_PASSWORD=$pw" >> .env)
+docker compose up -d --wait
+docker compose exec server cat /data/setup-token
+```
+
+若已克隆源码，也可直接用 `sh scripts/init.sh postgres` 创建同样的配置。若 PostgreSQL 已有独立实例，只用 `compose.yaml`，将 `DATABASE_URL` 指向已有数据库即可。不设置或留空使用 SQLite；已指定 PostgreSQL 后若连接失败，服务报错退出，**不会回退到 SQLite**。
+
+**旧 PostgreSQL 版本升级**：先备份数据库和 `audio` 卷；保留 Compose 项目名、目录、`POSTGRES_PASSWORD` 和原卷。拉取两个 Compose 文件，在旧 `.env` 追加 `COMPOSE_FILE=compose.yaml:compose.postgres.yaml`，再执行 `docker compose up -d --wait`。首次启动自动升级表结构。旧账号不会被自动提权，在服务器上执行 `docker compose exec server voxquill-server promote 你的用户名`，然后重新登录并重新签发该用户的 API Key。不要直接用默认 SQLite 启动旧数据库，**切换后端不迁移数据**。使用原来的全局 `VQ_WORKER_TOKEN` 时可逐台换成独立节点令牌，完成后移除该环境变量并重建服务，否则原全局令牌仍可领取任务。
+
+忘记密码时在服务器使用 Bash（`owner` 换成账号名，密码重置将清除其会话和 API Key）：
+
+```bash
 read -rsp 'Password: ' pass; echo
 printf '%s\n' "$pass" | docker compose exec -T server voxquill-server passwd owner
 unset pass
 ```
-
-重复执行 `passwd 用户名` 可创建其他账号或重置密码（同时注销该账号全部会话、撤销其 API Key）。登录全局每分钟最多 20 次尝试，适用于个人或小团队。
 
 **临时自用**：默认仅监听 VPS 上的 `127.0.0.1:8090`。本地运行 `ssh -N -L 127.0.0.1:8090:127.0.0.1:8090 nldev`，浏览器和 Worker 均使用 `http://127.0.0.1:8090`。这只是主控的调试入口，不转发本地模型。浏览器地址须与 `VQ_ORIGIN` 一致。
 
@@ -35,14 +60,14 @@ unset pass
 
 ## 2. 连接 GPU 节点
 
-将构建产物 `bin/voxquill-worker.exe` 放在本地仓库 `bin` 下，PowerShell 运行：
+管理员登录后，打开「账号设置 → 节点管理」，为受信任的 GPU 电脑创建一个节点（例如 `home-pc`）。令牌只显示一次；撤销令牌后相应任务重新入队。下载 `voxquill-worker-windows-amd64.zip` 并解压到 `F:\tts\voxquill`，PowerShell 运行：
 
 ```powershell
 cd F:\tts\voxquill
 .\scripts\worker.ps1 -Server https://tts.example.com -Root F:\tts -NodeName home-pc
 ```
 
-按提示输入服务端 `.env` 中的 `VQ_WORKER_TOKEN`，不是登录密码或个人 API Key。无须启动旧的 `启动API.bat`。避免本地工作台与 Worker 同时占用同一显卡。关闭节点按 Ctrl+C；可在工作台观察节点在线状态（最多约 40 秒延迟）。
+按提示输入刚创建的节点令牌，不是登录密码或个人 API Key。`-NodeName` 必须与网页中创建的名称一致（区分大小写）。无须启动旧的 `启动API.bat`。避免本地工作台与 Worker 同时占用同一显卡。关闭节点按 Ctrl+C；可在工作台观察节点在线状态（最多约 40 秒延迟）。
 
 可直接启动 Worker，配置来自 `VQ_SERVER`、`VQ_WORKER_TOKEN`、`VQ_NODE`（字母数字及 `_.-`，各节点应不同）、`VQ_ROOT`（不设置时为当前目录）。非回环 URL 必须为 HTTPS。测试专用 `VQ_MOCK=1` 会返回测试音，**不是语音**，只接独立测试库；`VQ_ONCE=1` 在处理一个任务后退出。`VQ_DEBUG=1` 输出本地 Python 诊断，可能含台词和路径。
 
@@ -68,7 +93,7 @@ F:\tts\                              # VQ_ROOT
 
 ## 3. 异步 API
 
-在主控运行 `docker compose exec server voxquill-server api-key owner` 生成或轮换用户密钥，仅输出一次。把它保存在调用端的 `VQ_API_KEY`，不要把 Worker 令牌发给浏览器或普通用户。
+在「账号设置 → 个人密钥」生成、轮换或撤销 API Key；也可在主控运行 `docker compose exec server voxquill-server api-key owner`，仅输出一次。把它保存在调用端的 `VQ_API_KEY`，不要把 Worker 令牌发给浏览器或普通用户。
 
 ```bash
 base=https://tts.example.com
@@ -95,8 +120,15 @@ sh scripts/build.sh   # npm ci、vue-tsc、Vite、Linux 双端及 Windows amd64 
 sh scripts/test.sh    # Docker 临时 PostgreSQL，go vet、-race、并发领取、租约、账号隔离、目录外 mock Worker 回传
 ```
 
-可单独运行 `go test ./internal/node ./internal/wav`。非 Docker 运行服务端时，设置 `DATABASE_URL`、`VQ_WORKER_TOKEN`、`VQ_ORIGIN`、`VQ_DATA`（默认 `data/`）、`VQ_LISTEN`（默认 `127.0.0.1:8090`）；`bin/voxquill-server` 及其子命令与容器相同。首次连接自动建表。
+`go test ./internal/...` 默认可直接测试 SQLite。非 Docker 运行 `bin/voxquill-server` 时默认数据目录为 `data/`（`VQ_DATA`），回环监听 `127.0.0.1:8090`（`VQ_LISTEN`），可选设置 `VQ_ORIGIN` 和 `DATABASE_URL`。Linux 发布包已内嵌前端。若不使用 GHCR，可在仓库根目录自行构建镜像：
+
+```bash
+docker build -t voxquill:local .
+VQ_IMAGE=voxquill:local docker compose up -d --wait
+```
+
+长期自建请在 `.env` 设 `VQ_IMAGE=voxquill:local`。`scripts/compose-test.sh` 使用隔离项目、临时数据卷验证两种部署。发布标签触发 [GitHub Actions](.github/workflows/release.yml) 构建多架构镜像、Windows Worker、Linux 主控并发布 SHA256 校验文件。
 
 ## 运维边界
 
-使用受信任的自有 Worker。当前所有节点共用一个调度令牌，节点能领取不同用户的任务。开放给更多人之前应补充按节点撤销、网络侧限流、存储配额和清理策略。数据库和音频卷必须一起备份，做好磁盘容量监控；默认不自动清理历史文件。`docker compose down` 保留数据，**不要加 `-v`**。目前为单主控、单区域存储，不包含自动关机、跨区复制或分段断点续传。
+使用受信任的自有 Worker。各节点令牌独立，但受信任节点仍可领取不同用户的任务。停用账号会撤销其会话、API Key，并取消待处理任务。对外开放前应补充网络侧限流、存储配额和清理策略。数据库和音频卷必须一起备份，做好磁盘容量监控；默认不自动清理历史文件。`docker compose down` 保留数据，**不要加 `-v`**。目前为单主控、单区域存储，不包含自动关机、跨区复制或分段断点续传。

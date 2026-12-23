@@ -33,7 +33,16 @@ export interface Job {
 }
 export interface Voice { id: string; name: string; transcript: string }
 export interface Status { online: boolean; nodes: number }
-export interface Account { username: string }
+export interface Account { username: string; admin: boolean; has_api_key: boolean }
+export const nameHint = '1–64 个字符，仅限英文字母、数字、下划线、点和短横线'
+export const passwordHint = '12–72 字节（UTF-8），一个常用汉字占 3 字节'
+export function validateName(name: string, label = '用户名') {
+  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(name)) throw Error(`${label}需为 ${nameHint}`)
+}
+export function validatePassword(password: string) {
+  const bytes = new TextEncoder().encode(password).length
+  if (bytes < 12 || bytes > 72) throw Error(`密码需为 ${passwordHint}，当前 ${bytes} 字节`)
+}
 export const active = (j: Job) => j.state === 'queued' || j.state === 'running'
 export const jobPath = (id: string) => `/api/jobs/${encodeURIComponent(id)}`
 export const voicePath = (id: string) => `/api/voices/${encodeURIComponent(id)}`
@@ -59,7 +68,7 @@ export async function api<T>(path: string, body?: unknown, method = body === und
     throw Error('无法连接服务，请检查网络后重试')
   }
   if (!response.ok) {
-    if (response.status === 401 && path !== '/api/login' && path !== '/api/me') {
+    if (response.status === 401 && !['/api/login', '/api/me', '/api/setup'].includes(path)) {
       window.dispatchEvent(new Event('session-expired'))
     }
     const payload = await response.json().catch(() => ({}))

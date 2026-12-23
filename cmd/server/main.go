@@ -30,7 +30,8 @@ func env(key, fallback string) string {
 func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	db, err := server.Open(ctx, os.Getenv("DATABASE_URL"))
+	dir := env("VQ_DATA", "data")
+	db, err := server.Open(ctx, os.Getenv("DATABASE_URL"), dir)
 	if err != nil {
 		return err
 	}
@@ -38,6 +39,8 @@ func run() error {
 	if len(os.Args) > 1 {
 		if len(os.Args) == 3 {
 			switch os.Args[1] {
+			case "promote":
+				return server.Promote(ctx, db, os.Args[2])
 			case "passwd":
 				scanner := bufio.NewScanner(os.Stdin)
 				if !scanner.Scan() {
@@ -52,9 +55,9 @@ func run() error {
 				return err
 			}
 		}
-		return errors.New("usage: voxquill-server [passwd USER | api-key USER]")
+		return errors.New("usage: voxquill-server [passwd USER | api-key USER | promote USER]")
 	}
-	app, err := server.New(db, env("VQ_DATA", "data"), env("VQ_ORIGIN", "http://127.0.0.1:8090"), os.Getenv("VQ_WORKER_TOKEN"))
+	app, err := server.New(db, dir, env("VQ_ORIGIN", "http://127.0.0.1:8090"), os.Getenv("VQ_WORKER_TOKEN"))
 	if err != nil {
 		return err
 	}

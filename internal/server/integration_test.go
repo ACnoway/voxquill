@@ -21,28 +21,26 @@ import (
 	"github.com/ACnoway/voxquill/internal/wav"
 )
 
-// Only run on a fresh, disposable PostgreSQL database (see scripts/test.sh).
 func TestWorkflow(t *testing.T) {
-	dsn := os.Getenv("VQ_TEST_DB")
-	if dsn == "" {
-		t.Skip("test database not configured")
+	t.Run("SQLite", func(t *testing.T) { workflow(t, "") })
+	if dsn := os.Getenv("VQ_TEST_DB"); dsn != "" {
+		t.Run("PostgreSQL", func(t *testing.T) { workflow(t, dsn) })
 	}
+}
+func workflow(t *testing.T, dsn string) {
+	dir := t.TempDir()
 	ctx := context.Background()
-	db, err := Open(ctx, dsn)
+	db, err := Open(ctx, dsn, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { db.Close() }()
 	var exists bool
-	if err = db.QueryRow(ctx, `SELECT EXISTS(SELECT FROM accounts)`).Scan(&exists); err != nil || exists {
+	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM accounts)`).Scan(&exists); err != nil || exists {
 		t.Fatal("requires empty test database")
 	}
 	const password = "test-login-not-for-deployment"
-	for _, u := range []string{"author", "other"} {
-		if err := SetPassword(ctx, db, u, []byte(password)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	checkManagement(t, db, dir, password)
 	user, err := RotateKey(ctx, db, "author")
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +50,7 @@ func TestWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := randomID()
-	dir := t.TempDir()
+
 	app, err := New(db, dir, "https://test.invalid", token)
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +107,11 @@ func TestWorkflow(t *testing.T) {
 	}
 	call("POST", "/api/jobs", user, "", submit, 202)
 	// Simulate server restart with no node online; the queue must survive.
+	db.Close()
+	db, err = Open(ctx, dsn, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	app, err = New(db, dir, "https://test.invalid", token)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +152,7 @@ func TestWorkflow(t *testing.T) {
 	call("POST", url+"/cancel", other, "", nil, 409)
 	call("POST", path+"/heartbeat", token, "wrong", `{}`, 409)
 	call("POST", path+"/heartbeat", token, task.Lease, `{"stage":"rendering"}`, 204)
-	if _, err := db.Exec(ctx, `UPDATE jobs SET deadline=now()-interval '1 second' WHERE id=$1`, task.ID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE jobs SET deadline=`+db.clock(-1)+` WHERE id=$1`, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.reap(ctx); err != nil {

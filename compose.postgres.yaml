@@ -1,0 +1,24 @@
+# docker compose -f compose.yaml -f compose.postgres.yaml up -d --wait
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: voxquill
+      POSTGRES_DB: voxquill
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD to a random hex value}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voxquill -d voxquill"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  server:
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://voxquill:${POSTGRES_PASSWORD}@db:5432/voxquill?sslmode=disable
+volumes:
+  database:

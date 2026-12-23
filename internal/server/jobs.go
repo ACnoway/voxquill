@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -9,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/ACnoway/voxquill/internal/protocol"
-	"github.com/jackc/pgx/v5"
 )
 
 type Job struct {
@@ -92,13 +93,15 @@ func (a *App) submit(w http.ResponseWriter, r *http.Request) error {
 	owner := r.PathValue("owner")
 	ctx := r.Context()
 	out := make([]Job, 0, len(in))
-	err := pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
-		// Serialize this account's submissions so concurrent batches cannot exceed the cap.
-		if _, err := tx.Exec(ctx, "SELECT 1 FROM accounts WHERE username=$1 FOR UPDATE", owner); err != nil {
-			return err
+	err := a.db.write(ctx, func(tx *sql.Tx) error {
+		// Serialize submissions before counting. SQLite already holds an immediate write lock.
+		if a.db.postgres {
+			if _, err := tx.ExecContext(ctx, `SELECT 1 FROM accounts WHERE username=$1 FOR UPDATE`, owner); err != nil {
+				return err
+			}
 		}
 		var active int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE owner=$1 AND state IN ('running','queued')`, owner).Scan(&active); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE owner=$1 AND state IN ('running','queued')`, owner).Scan(&active); err != nil {
 			return err
 		}
 		if active+len(in) > 200 {
@@ -108,16 +111,20 @@ func (a *App) submit(w http.ResponseWriter, r *http.Request) error {
 			var ref, transcript string
 			if q.Model == "Base" || q.Model == "IndexTTS" {
 				ref = q.Voice
-				err := tx.QueryRow(ctx, "SELECT transcript FROM voices WHERE owner=$1 AND id=$2", owner, ref).Scan(&transcript)
-				if errors.Is(err, pgx.ErrNoRows) {
+				err := tx.QueryRowContext(ctx, `SELECT transcript FROM voices WHERE owner=$1 AND id=$2`, owner, ref).Scan(&transcript)
+				if errors.Is(err, sql.ErrNoRows) {
 					return bad("参考音色不存在")
 				}
 				if err != nil {
 					return err
 				}
 			}
+			raw, err := json.Marshal(q)
+			if err != nil {
+				return err
+			}
 			job := Job{ID: randomID(), State: "queued", Request: q}
-			err := tx.QueryRow(ctx, `INSERT INTO jobs(id,owner,request,voice_id,transcript) VALUES($1,$2,$3,nullif($4,''),$5) RETURNING created_at`, job.ID, owner, q, ref, transcript).Scan(&job.CreatedAt)
+			err = tx.QueryRowContext(ctx, `INSERT INTO jobs(id,owner,request,voice_id,transcript) VALUES($1,$2,$3,nullif($4,''),$5) RETURNING created_at`, job.ID, owner, string(raw), ref, transcript).Scan(&job.CreatedAt)
 			if err != nil {
 				return err
 			}
@@ -133,41 +140,69 @@ func (a *App) submit(w http.ResponseWriter, r *http.Request) error {
 
 const columns = `id,state,request,stage,error,created_at,seconds`
 
+func scanJob(row interface{ Scan(...any) error }) (Job, error) {
+	var j Job
+	var raw []byte
+	if err := row.Scan(&j.ID, &j.State, &raw, &j.Stage, &j.Error, &j.CreatedAt, &j.Seconds); err != nil {
+		return Job{}, err
+	}
+	if err := json.Unmarshal(raw, &j.Request); err != nil {
+		return Job{}, err
+	}
+	return j, nil
+}
+
 func (a *App) jobs(w http.ResponseWriter, r *http.Request) error {
-	rows, err := a.db.Query(r.Context(), `SELECT `+columns+` FROM jobs WHERE owner=$1 AND (state IN ('queued','running') OR seq IN (SELECT seq FROM jobs WHERE owner=$1 ORDER BY seq DESC LIMIT 250)) ORDER BY seq DESC`, r.PathValue("owner"))
+	rows, err := a.db.QueryContext(r.Context(), `SELECT `+columns+` FROM jobs WHERE owner=$1 AND (state IN ('queued','running') OR seq IN (SELECT seq FROM jobs WHERE owner=$1 ORDER BY seq DESC LIMIT 250)) ORDER BY seq DESC`, r.PathValue("owner"))
 	if err != nil {
 		return err
 	}
-	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Job])
-	if err != nil {
+	defer rows.Close()
+	list := make([]Job, 0)
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return err
+		}
+		list = append(list, j)
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
 	return ok(w, list)
 }
 func (a *App) job(w http.ResponseWriter, r *http.Request) error {
-	rows, err := a.db.Query(r.Context(), `SELECT `+columns+` FROM jobs WHERE owner=$1 AND id=$2`, r.PathValue("owner"), r.PathValue("id"))
-	if err != nil {
-		return err
-	}
-	j, err := pgx.CollectOneRow(rows, pgx.RowToStructByPos[Job])
+	j, err := scanJob(a.db.QueryRowContext(r.Context(), `SELECT `+columns+` FROM jobs WHERE owner=$1 AND id=$2`, r.PathValue("owner"), r.PathValue("id")))
 	if err != nil {
 		return err
 	}
 	return ok(w, j)
 }
-func (a *App) cancel(w http.ResponseWriter, r *http.Request) error {
-	tag, err := a.db.Exec(r.Context(), `UPDATE jobs SET state='cancelled',stage='',lease=NULL,deadline=NULL WHERE owner=$1 AND id=$2 AND state IN ('queued','running')`, r.PathValue("owner"), r.PathValue("id"))
+
+func checkJobUpdate(result sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() != 1 {
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
 		return lost
+	}
+	return nil
+}
+
+func (a *App) cancel(w http.ResponseWriter, r *http.Request) error {
+	err := checkJobUpdate(a.db.ExecContext(r.Context(), `UPDATE jobs SET state='cancelled',stage='',lease=NULL,deadline=NULL WHERE owner=$1 AND id=$2 AND state IN ('queued','running')`, r.PathValue("owner"), r.PathValue("id")))
+	if err != nil {
+		return err
 	}
 	return empty(w)
 }
 func (a *App) status(w http.ResponseWriter, r *http.Request) error {
 	var n int
-	err := a.db.QueryRow(r.Context(), `SELECT count(*) FROM nodes WHERE seen>now()-interval '40 seconds'`).Scan(&n)
+	err := a.db.QueryRowContext(r.Context(), `SELECT count(*) FROM nodes WHERE seen>`+a.db.clock(-40)).Scan(&n)
 	if err != nil {
 		return err
 	}

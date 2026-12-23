@@ -4,12 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
-	_ "embed"
+	"database/sql"
+
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+
 	"io"
 	"io/fs"
 	"log"
@@ -19,66 +19,37 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed schema.sql
-var schema string
 var namePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
-func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
-	if dsn == "" {
-		return nil, errors.New("DATABASE_URL required")
-	}
-	db, err := pgxpool.New(ctx, dsn)
-	if err != nil {
-		return nil, errors.New("invalid PostgreSQL configuration")
-	}
-	c, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	tx, err := db.Begin(c)
-	if err == nil {
-		// Serialize initial schema creation across CLI and server processes.
-		_, err = tx.Exec(c, "SELECT pg_advisory_xact_lock(83677218)")
-		if err == nil {
-			_, err = tx.Exec(c, schema)
-		}
-		if err == nil {
-			err = tx.Commit(c)
-		} else {
-			_ = tx.Rollback(c)
-		}
-	}
-	if err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize PostgreSQL: %w", err)
-	}
-	return db, nil
-}
-
 type App struct {
-	db          *pgxpool.Pool
+	db          *DB
 	dir, origin string
 	workerHash  []byte
 	secure      bool
 	throttle    loginGate
 }
 
-func New(db *pgxpool.Pool, dir, origin, token string) (*App, error) {
+func New(db *DB, dir, origin, token string) (*App, error) {
 	u, err := url.Parse(origin)
 	if err != nil || u.Hostname() == "" || u.User != nil || origin != u.Scheme+"://"+u.Host || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"))) {
 		return nil, errors.New("VQ_ORIGIN must be an HTTPS origin without trailing slash (HTTP allowed for loopback only)")
 	}
-	if len(token) < 32 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+	if token != "" && len(token) < 32 || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 		return nil, errors.New("VQ_WORKER_TOKEN: supply at least 32 random printable characters")
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
-	return &App{db: db, dir: dir, origin: origin, workerHash: digest(token), secure: u.Scheme == "https"}, nil
+	a := &App{db: db, dir: dir, origin: origin, secure: u.Scheme == "https"}
+	if token != "" {
+		a.workerHash = digest(token)
+	}
+	if err := a.prepareSetup(); err != nil {
+		return nil, err
+	}
+	return a, nil
 }
 func digest(s string) []byte { d := sha256.Sum256([]byte(s)); return d[:] }
 func randomID() string       { var buf [24]byte; rand.Read(buf[:]); return hex.EncodeToString(buf[:]) }
@@ -127,15 +98,14 @@ func (a *App) wrap(fn endpoint, access string) http.HandlerFunc {
 		var err error
 		switch access {
 		case "worker":
-			auth := r.Header.Get("Authorization")
-			token, found := strings.CutPrefix(auth, "Bearer ")
-			if !found || subtle.ConstantTimeCompare(digest(token), a.workerHash) != 1 {
-				err = unauthorized
+			err = a.authenticateWorker(r)
+		case "user", "admin", "session":
+			var acc account
+			acc, err = a.authenticate(r, access != "user")
+			if err == nil && access == "admin" && !acc.Admin {
+				err = issue{403, "仅管理员可操作"}
 			}
-		case "user":
-			var owner string
-			owner, err = a.authenticate(r)
-			r.SetPathValue("owner", owner)
+			r.SetPathValue("owner", acc.Username)
 		}
 		if err == nil {
 			err = fn(w, r)
@@ -146,7 +116,7 @@ func (a *App) wrap(fn endpoint, access string) http.HandlerFunc {
 		var failure issue
 		switch {
 		case errors.As(err, &failure):
-		case errors.Is(err, pgx.ErrNoRows), errors.Is(err, os.ErrNotExist):
+		case errors.Is(err, sql.ErrNoRows), errors.Is(err, os.ErrNotExist):
 			failure = issue{404, "记录不存在"}
 		case errors.Is(err, context.Canceled):
 			return
@@ -159,6 +129,7 @@ func (a *App) wrap(fn endpoint, access string) http.HandlerFunc {
 }
 func (a *App) Handler(files fs.FS) http.Handler {
 	m := http.NewServeMux()
+	a.managementRoutes(m)
 	m.HandleFunc("POST /api/login", a.wrap(a.login, "public"))
 	for route, fn := range map[string]endpoint{
 		"GET /api/me": a.me, "POST /api/logout": a.logout, "GET /api/status": a.status,

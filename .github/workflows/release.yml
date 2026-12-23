@@ -1,0 +1,77 @@
+name: Release VoxQuill
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: read
+concurrency:
+  group: voxquill-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Validate tag and build
+        run: |
+          set -eu
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          grep -F ":${GITHUB_REF_NAME}" compose.yaml
+          sh scripts/build.sh
+      - name: Test SQLite and PostgreSQL with the Worker
+        run: sh scripts/test.sh
+      - name: Package release files
+        run: |
+          sh scripts/package.sh
+          (cd bin && sha256sum -c SHA256SUMS)
+      - name: Smoke-test both Compose configurations
+        run: |
+          docker build -t voxquill-check:local .
+          VQ_IMAGE=voxquill-check:local sh scripts/compose-test.sh
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish AMD64 and ARM64 images
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.ref_name }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish release with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "VoxQuill $GITHUB_REF_NAME" \
+            --notes-file "docs/releases/$GITHUB_REF_NAME.md" \
+            bin/voxquill-worker.exe bin/voxquill-worker-windows-amd64.zip \
+            bin/voxquill-server-linux-{amd64,arm64}.tar.gz \
+            bin/compose.yaml bin/compose.postgres.yaml bin/env.example bin/SHA256SUMS

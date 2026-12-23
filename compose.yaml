@@ -1,35 +1,25 @@
 services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: voxquill
-      POSTGRES_DB: voxquill
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD to a random hex value}
-    volumes:
-      - database:/var/lib/postgresql/data
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U voxquill -d voxquill']
-      interval: 5s
-      timeout: 3s
-      retries: 15
   server:
-    build: .
+    image: ${VQ_IMAGE:-ghcr.io/acnoway/voxquill:v0.1.0}
     restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
     environment:
-      DATABASE_URL: postgres://voxquill:${POSTGRES_PASSWORD}@db:5432/voxquill?sslmode=disable
-      VQ_WORKER_TOKEN: ${VQ_WORKER_TOKEN:?generate a worker token first}
       VQ_ORIGIN: ${VQ_ORIGIN:-http://127.0.0.1:8090}
+      # Both optional: empty = SQLite and individually issued Worker tokens.
+      DATABASE_URL: ${DATABASE_URL:-}
+      VQ_WORKER_TOKEN: ${VQ_WORKER_TOKEN:-}
     ports:
-      - 127.0.0.1:${VQ_PORT:-8090}:8090
+      - "127.0.0.1:${VQ_PORT:-8090}:8090"
     volumes:
       - audio:/data
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/api/setup"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
 volumes:
-  database:
+  # Keep the original volume name to retain audio on PostgreSQL upgrades.
   audio:

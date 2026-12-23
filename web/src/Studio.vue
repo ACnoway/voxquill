@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
-import { AudioLines, LogOut, X } from 'lucide-vue-next'
+import { AudioLines, LogOut, Settings, X } from 'lucide-vue-next'
 import Composer from './Composer.vue'
 import Library from './Library.vue'
 import Ledger from './Ledger.vue'
 import Monitor from './Monitor.vue'
-import { api, active, message, type Job, type Voice, type Status } from './studio'
+import AccountSettings from './AccountSettings.vue'
+import { api, active, message, type Account, type Job, type Voice, type Status } from './studio'
 
-const props = defineProps<{ username: string }>()
-const emit = defineEmits<{ logout: [] }>()
+const props = defineProps<{ account: Account }>()
+const emit = defineEmits<{ logout: []; keyChange: [boolean] }>()
+const settingsOpen = ref(false)
 const composer = ref<InstanceType<typeof Composer>>()
 const library = ref<InstanceType<typeof Library>>()
 const monitor = ref<InstanceType<typeof Monitor>>()
@@ -23,7 +25,7 @@ const failed = ref(false)
 const syncError = ref('')
 const polling = ref(false)
 const exiting = ref(false)
-const draftKey = `voxquill:draft:${props.username}`
+const draftKey = `voxquill:draft:${props.account.username}`
 const nodeLabel = computed(() => !status.value ? '连接中' : status.value.online ? `${status.value.nodes} 个节点在线` : '节点离线 · 可排队')
 let toastTimer: number
 function notify(text: string, error = false) {
@@ -131,8 +133,10 @@ void refresh()
     <span class="studio-name">配音工作台</span>
     <span id="status" :class="{ online: status?.online }" role="status"><i/>{{ nodeLabel }}</span>
     <button id="openlib" class="outline" @click="library?.open()"><AudioLines/> 音色库</button>
-    <button id="logout" class="plain" title="退出登录" aria-label="退出登录" :disabled="exiting" @click="logout"><span>{{ username }}</span><LogOut/></button>
+    <button id="open-settings" class="plain" title="账号设置" aria-label="账号设置" aria-haspopup="dialog" :disabled="exiting" @click="settingsOpen = true"><Settings/><span>{{ account.username }}</span></button>
+    <button id="logout" class="plain" title="退出登录" aria-label="退出登录" :disabled="exiting" @click="logout"><LogOut/></button>
   </div></header>
+  <AccountSettings v-if="settingsOpen" :account="account" @key-change="emit('keyChange', $event)" @close="settingsOpen = false" />
   <div class="wrap">
     <p class="sync" role="alert" v-if="syncError">{{ syncError }} · 将自动重试</p>
     <main class="desk">
