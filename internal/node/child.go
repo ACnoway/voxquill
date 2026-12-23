@@ -112,8 +112,13 @@ func (e *engine) launchChild(ctx context.Context, name string) (*child, error) {
 	c.scanner.Buffer(make([]byte, 4096), 1<<20)
 	if err := c.exchange(ctx, nil); err != nil {
 		c.close()
-		if runtime.GOOS == "windows" && cmd.ProcessState != nil && uint32(cmd.ProcessState.ExitCode()) == 0xc0000005 {
-			return nil, errNativeLoad
+		if runtime.GOOS == "windows" && cmd.ProcessState != nil && ctx.Err() == nil {
+			switch uint32(cmd.ProcessState.ExitCode()) {
+			case 0xc0000005:
+				return nil, errNativeLoad
+			case 0xc0000017, 0xc000012d: // STATUS_NO_MEMORY, STATUS_COMMITMENT_LIMIT
+				return nil, lowMemory
+			}
 		}
 		return nil, err
 	}
@@ -159,8 +164,19 @@ func (c *child) call(req any) error {
 			Ready bool            `json:"ready"`
 			OK    bool            `json:"ok"`
 			Error json.RawMessage `json:"error"`
+			Kind  string          `json:"kind"`
 		}
-		if json.Unmarshal([]byte(line), &reply) != nil || reply.Error != nil || (req == nil && !reply.Ready) || (req != nil && !reply.OK) {
+		if json.Unmarshal([]byte(line), &reply) != nil {
+			return badReply
+		}
+		if reply.Error != nil {
+			var message string
+			if json.Unmarshal(reply.Error, &message) != nil {
+				return badReply
+			}
+			return adapterError(reply.Kind, message)
+		}
+		if (req == nil && !reply.Ready) || (req != nil && !reply.OK) {
 			return badReply
 		}
 		return nil

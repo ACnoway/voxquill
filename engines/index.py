@@ -78,7 +78,7 @@ try:
     reply(ready=True)
 except Exception as exc:
     traceback.print_exc()
-    reply(error=str(exc))
+    reply(error=str(exc), kind=type(exc).__name__)
     sys.exit(1)
 
 for line in sys.stdin:
@@ -95,4 +95,4 @@ for line in sys.stdin:
         reply(ok=True)
     except Exception as exc:
         traceback.print_exc()
-        reply(error=str(exc) or type(exc).__name__)
+        reply(error=str(exc), kind=type(exc).__name__)

@@ -37,7 +37,7 @@ try:
     reply(ready=True)
 except Exception as exc:
     traceback.print_exc()
-    reply(error=str(exc))
+    reply(error=str(exc), kind=type(exc).__name__)
     sys.exit(1)
 
 with torch.inference_mode():
@@ -63,4 +63,4 @@ with torch.inference_mode():
             reply(ok=True)
         except Exception as exc:
             traceback.print_exc()
-            reply(error=str(exc) or type(exc).__name__)
+            reply(error=str(exc), kind=type(exc).__name__)

@@ -122,6 +122,16 @@ $env:VQ_MODEL_BASE = 'E:\voices\clone'  # 可选，不再自动拼接子目录
 
 仅命令行测试用：`VQ_MOCK=1` 会返回测试音，**不是语音**，只接独立测试库；`VQ_ONCE=1` 在处理一个任务后退出。`VQ_DEBUG=1` 输出本地 Python 诊断，可能含台词和路径。
 
+### Worker 报「speech synthesis failed」怎么办？
+
+主控只收到这条通用错误，不接收 Python 堆栈、路径或台词。请查看 **Worker 窗口右下角的运行记录**。新版会保留模型名、失败阶段和脱敏原因，例如 `CustomVoice · 合成 2/5：显存不足…`。老版本已丢弃的异常无法从历史任务还原。
+
+- **加载模型**：先点「检查模型」。若文件齐全，按提示检查 CUDA、Python 依赖、系统内存或 Windows 分页文件。`flash-attn` 未安装的提示本身不代表失败，Qwen3 默认使用 SDPA。
+- **处理参考音频**：仅 Base，先用清晰、非静音的短 WAV 验证；参考原文可留空。
+- **合成 n/m**：先用同一音色试一句短文本；若报告显存不足，释放其他 GPU 任务，必要时降低 `apps\qwen3\config.json` 中的 `segment_chars` 并重启 Worker。
+
+需要进一步诊断时，先停止图形界面的节点，在 PowerShell 设 `$env:VQ_DEBUG = '1'`，按上面的 `worker.ps1` 示例启动命令行节点，再提交一条不含隐私的测试任务。结束后按 Ctrl+C 并执行 `Remove-Item Env:VQ_DEBUG`。不要直接分享完整日志或令牌。
+
 ### 推理环境（兼容原声笺目录）
 
 Worker 已内嵌 [两个模型适配器](engines)，不用运行 Python Web 服务。**下载只提供权重及其配套文件，不安装第三方源码、Python 环境或 CUDA 驱动**。只需准备要用的那种模型及对应环境。以下为旧版布局示例，`models` 部分也可独立放置：

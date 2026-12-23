@@ -229,8 +229,13 @@ func (w *worker) process(parent context.Context, t *protocol.Task, started time.
 	if ctx.Err() != nil || errors.Is(err, errLost) {
 		return errLost
 	}
+	failedAt := stage.Load().(string)
 	stage.Store("failed")
-	if report := w.post(ctx, t, "fail", protocol.Failure{Error: err.Error()}); report != nil {
+	report := w.post(ctx, t, "fail", protocol.Failure{Error: err.Error()})
+	if failure, ok := err.(synthesisFailure); ok {
+		err = failure.local(t.Request.Model, failedAt)
+	}
+	if report != nil {
 		return fmt.Errorf("%w; failure report not acknowledged", err)
 	}
 	return err
@@ -255,7 +260,7 @@ func (w *worker) runTask(ctx context.Context, t *protocol.Task, setStage func(st
 		if os.Getenv("VQ_DEBUG") == "1" {
 			log.Printf("local %s: %v", t.Request.Model, err)
 		}
-		return errors.New("speech synthesis failed")
+		return synthesisFailure{reason: synthesisReason(err)}
 	}
 	setStage("uploading")
 	return w.upload(ctx, t, path)

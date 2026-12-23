@@ -137,6 +137,30 @@ func TestMockLeaseAndUploadRetry(t *testing.T) {
 	}
 }
 
+func TestSynthesisFailureIsLocalOnly(t *testing.T) {
+	w := testWorker(t)
+	w.engine.mock = false
+	// An invalid speaker fails before Python starts. Exercise both the
+	// actual scheduler failure body and the local error shown by the GUI.
+	var posted string
+	w.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path != "/worker/jobs/job/fail" {
+			t.Errorf("unexpected endpoint %s", r.URL.Path)
+		}
+		data, _ := io.ReadAll(r.Body)
+		posted = string(data)
+		return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
+	})
+	task := &protocol.Task{ID: "job", Lease: "lease", Request: protocol.Request{Model: "CustomVoice", Input: "private text", Voice: "private speaker"}}
+	err := w.process(context.Background(), task, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "CustomVoice · 检查参数") || strings.Contains(err.Error(), "private") {
+		t.Fatalf("local diagnostic: %v", err)
+	}
+	if posted != `{"error":"speech synthesis failed"}` {
+		t.Fatalf("unexpected wire error: %s", posted)
+	}
+}
+
 func TestLostLeaseStopsJobWithoutFailurePost(t *testing.T) {
 	w := testWorker(t)
 	calls := 0
