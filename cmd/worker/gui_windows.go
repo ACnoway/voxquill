@@ -55,88 +55,95 @@ func showWindow(dir string) error {
 	win.SetTitle(title)
 	win.SetResizable(false)
 	win.SetHasMaxButton(false)
-	win.SetInnerSize(660, 498)
+	win.SetInnerSize(windowW, windowH)
 	win.SetPosition(max(0, (w32.GetSystemMetrics(w32.SM_CXSCREEN)-win.Width())/2), max(0, (w32.GetSystemMetrics(w32.SM_CYSCREEN)-win.Height())/2))
-	font, _ := wui.NewFont(wui.FontDesc{Name: "Microsoft YaHei UI", Height: -15})
-	if font != nil {
-		win.SetFont(font)
-	}
-	label := func(text string, y, width int) {
-		l := wui.NewLabel()
-		l.SetBounds(22, y, width, 28)
-		l.SetText(text)
-		win.Add(l)
-	}
-	button := func(text string, x, y, width int) *wui.Button {
+	d := newDashboard(win)
+	var inputs []interface{ SetEnabled(bool) }
+	var styles []func()
+	button := func(text string, x, y, w, h int, style buttonStyle) *wui.Button {
 		b := wui.NewButton()
-		b.SetBounds(x, y, width, 32)
+		b.SetBounds(x, y, w, h)
 		b.SetText(text)
 		win.Add(b)
+		styles = append(styles, func() { styleButton(b.Handle(), style) })
 		return b
 	}
-	var inputs []interface{ SetEnabled(bool) }
-	field := func(text, value string, y, width int) *wui.EditLine {
-		label(text, y, 94)
+	field := func(label, value, hint string, y, width int) *wui.EditLine {
 		e := wui.NewEditLine()
-		e.SetBounds(120, y, width, 28)
+		e.SetBounds(138, y+8, width-24, 22)
 		e.SetText(value)
 		win.Add(e)
+		d.fields = append(d.fields, input{e, label, hint})
 		inputs = append(inputs, e)
 		return e
 	}
 	directory := func(text, value, prompt string, y int) *wui.EditLine {
-		e := field(text, value, y, 424)
-		browse := button("浏览…", 554, y-2, 84)
+		e := field(text, value, prompt, y, 290)
+		browse := button("浏览", 426, y, 80, 38, browseButton)
 		browse.SetOnClick(func() {
-			d := wui.NewFolderSelectDialog()
-			d.SetTitle(prompt)
-			if ok, path := d.Execute(win); ok && path != "" {
+			picker := wui.NewFolderSelectDialog()
+			picker.SetTitle(prompt)
+			if ok, path := picker.Execute(win); ok && path != "" {
 				e.SetText(portable(dir, path))
 			}
 		})
 		inputs = append(inputs, browse)
 		return e
 	}
-	label("01    本地环境    /    选择已有模型，不会下载或移动文件", 12, 615)
-	root := directory("运行目录", s.Root, "选择包含 envs、apps 的运行目录", 52)
-	models := directory("模型目录", s.Models, "选择包含 qwen3 或 index-tts 的模型目录", 94)
-	label(`模型目录留空使用「运行目录\models」。相对路径从 EXE 所在文件夹算起。`, 129, 615)
-	label("02    连接主控    /    使用「账号设置 → 节点管理」签发的凭据", 171, 615)
-	server := field("主控地址", s.Server, 210, 518)
-	name := field("节点名称", s.Node, 252, 518)
-	token := field("节点令牌", string(secret), 294, 518)
+	root := directory("运行目录", s.Root, "选择包含 envs、apps 的目录", 160)
+	models := directory("模型目录", s.Models, "选择包含 qwen3 或 index-tts 的目录", 210)
+	server := field("主控地址", s.Server, "https://tts.example.com", 360, 380)
+	name := field("节点名称", s.Node, "与主控中的节点名称一致", 410, 380)
+	d.name = name
+	token := field("节点令牌", string(secret), "粘贴「节点管理」签发的令牌", 460, 380)
 	token.SetIsPassword(true)
 	remember := wui.NewCheckBox()
-	remember.SetBounds(120, 328, 514, 26)
-	remember.SetText("在此电脑记住令牌（仅当前 Windows 用户可解密）")
+	remember.SetBounds(126, 514, 380, 30)
+	remember.SetFont(font(uiFont, 13, false))
+	remember.SetText("记住令牌 · 仅限当前 Windows 用户解密")
 	remember.SetChecked(len(secret) != 0)
 	win.Add(remember)
 	output := wui.NewTextEdit()
-	output.SetBounds(22, 365, 616, 62)
+	output.SetBounds(574, 388, 292, 94)
+	output.SetFont(font(uiFont, 13, false))
 	output.SetReadOnly(true)
 	output.SetWordWrap(true)
 	win.Add(output)
 	var history []string
+	showScroll := windows.NewLazySystemDLL("user32.dll").NewProc("ShowScrollBar")
 	report := func(text string) {
 		history = append(history, time.Now().Format("15:04:05")+"   "+text)
-		history = history[max(0, len(history)-3):]
+		history = history[max(0, len(history)-50):]
 		lines := strings.Join(history, "\r\n")
 		output.SetText(lines)
+		const sbVert = 1
+		var scroll uintptr
+		if w32.SendMessage(w32.HWND(output.Handle()), w32.EM_GETLINECOUNT, 0, 0) > 4 {
+			scroll = 1
+		}
+		showScroll.Call(output.Handle(), sbVert, scroll)
 		output.SetCursorPosition(len([]rune(lines)))
 	}
-	check := button("检查模型", 22, 445, 110)
-	save := button("保存配置", 144, 445, 110)
-	start := button("保存并启动", 484, 445, 154)
+	check := button("检查模型", 410, 112, 96, 34, checkButton)
+	save := button("保存配置", 550, 520, 120, 48, saveButton)
+	start := button("保存并启动", 682, 520, 208, 48, startButton)
+	start.SetFont(font(uiFont, 15, true))
 	inputs = append(inputs, remember, check, save)
+	win.Add(d.PaintBox)
 	win.SetOnShow(func() {
+		d.bind(win, output)
+		for _, apply := range styles {
+			apply()
+		}
+		styleButton(remember.Handle(), tokenSwitch)
 		// Never send a prefilled credential to an edited destination.
 		clearToken := func() { token.SetText("") }
 		server.SetOnTextChange(clearToken)
-		name.SetOnTextChange(clearToken)
+		name.SetOnTextChange(func() { clearToken(); d.Paint() })
 		if decryptErr != nil {
 			report("无法解密已保存的令牌，请重新输入。")
 		} else {
-			report("未启动。请选择运行目录和模型目录，检查模型后再连接。")
+			report("请先选择目录并检查模型。")
 		}
 	})
 	read := func() settings {
@@ -152,14 +159,17 @@ func showWindow(dir string) error {
 			return
 		}
 		var lines []string
+		count := 0
 		for model, missing := range node.CheckModels(root, models) {
 			if missing == "" {
+				count++
 				lines = append(lines, model+"：已找到")
 			} else {
 				lines = append(lines, model+"：缺少或无法访问 "+missing)
 			}
 		}
 		slices.Sort(lines)
+		report(fmt.Sprintf("模型检查完成 · 找到 %d 种模型", count))
 		wui.MessageBoxInfo("模型文件检查 · 只需一种可用", strings.Join(lines, "\n\n"))
 	})
 	persist := func(s settings) error {
@@ -199,7 +209,11 @@ func showWindow(dir string) error {
 			c.SetEnabled(false)
 		}
 		report("正在检查本地环境…")
-		runSession(win, start, cfg, report, func() {
+		runSession(win, start, cfg, func(status node.Status) {
+			d.status = status
+			d.Paint()
+			report(status.Message)
+		}, func() {
 			for _, c := range inputs {
 				c.SetEnabled(true)
 			}
@@ -210,11 +224,11 @@ func showWindow(dir string) error {
 
 // Marshal reports to the window thread. Do not allow a new session or destroy
 // the window until Run has released the model and cleaned up temporary audio.
-func runSession(win *wui.Window, button *wui.Button, cfg node.Config, report func(string), finished func()) {
+func runSession(win *wui.Window, button *wui.Button, cfg node.Config, report func(node.Status), finished func()) {
 	const update = w32.WM_APP + 1
 	type event struct {
-		text string
-		done bool
+		status node.Status
+		done   bool
 	}
 	events := make(chan event, 8)
 	hwnd := w32.HWND(win.Handle())
@@ -233,16 +247,17 @@ func runSession(win *wui.Window, button *wui.Button, cfg node.Config, report fun
 		stop()
 		return false
 	})
-	win.SetOnMessage(func(_ uintptr, msg uint32, _, _ uintptr) (bool, uintptr) {
+	base := win.OnMessage()
+	win.SetOnMessage(func(h uintptr, msg uint32, wp, lp uintptr) (bool, uintptr) {
 		if msg != update {
-			return false, 0
+			return base(h, msg, wp, lp)
 		}
 		select {
 		case e := <-events:
-			report(e.text)
+			report(e.status)
 			if e.done {
 				cancel()
-				win.SetOnMessage(nil)
+				win.SetOnMessage(base)
 				win.SetOnCanClose(nil)
 				button.SetText("保存并启动")
 				button.SetOnClick(start)
@@ -261,19 +276,19 @@ func runSession(win *wui.Window, button *wui.Button, cfg node.Config, report fun
 			events <- e
 			w32.PostMessage(hwnd, update, 0, 0)
 		}
-		var last string
-		cfg.Status = func(text string) {
-			if text != last {
-				send(event{text: text})
-				last = text
+		var last node.Status
+		cfg.Status = func(status node.Status) {
+			if status != last {
+				send(event{status: status})
+				last = status
 			}
 		}
-		text := "节点已停止"
+		final := node.Status{State: "已停止", Message: "节点已停止"}
 		if err := cfg.Run(ctx); errors.Is(err, node.ErrNoModels) {
-			text = "未找到可用模型。请点击「检查模型」确认环境和权重路径。"
+			final = node.Status{State: "缺少模型", Message: "未找到可用模型。请点击「检查模型」确认环境和权重路径。"}
 		} else if err != nil && !errors.Is(err, context.Canceled) {
-			text = "启动或运行失败：" + err.Error()
+			final = node.Status{State: "连接失败", Message: "启动或运行失败：" + err.Error()}
 		}
-		send(event{text: text, done: true})
+		send(event{status: final, done: true})
 	}()
 }

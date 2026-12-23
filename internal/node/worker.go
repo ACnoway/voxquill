@@ -30,7 +30,13 @@ type Config struct {
 	Server, Token, Name string
 	Root, ModelRoot     string
 	Mock, Once          bool
-	Status              func(string)
+	Status              func(Status)
+}
+
+// Status is local UI feedback, independent of lease progress sent to the server.
+type Status struct {
+	State, Message string
+	Online         bool
 }
 
 type worker struct {
@@ -127,9 +133,9 @@ func (cfg Config) Run(ctx context.Context) error {
 	log.Printf("worker %s ready: %v", w.claim.Node, w.claim.Models)
 	status := cfg.Status
 	if status == nil {
-		status = func(string) {}
+		status = func(Status) {}
 	}
-	status("正在连接主控 · " + strings.Join(w.claim.Models, " / "))
+	status(Status{State: "正在连接", Message: "已识别模型 · " + strings.Join(w.claim.Models, " / ")})
 	for ctx.Err() == nil {
 		w.engine.expire()
 		started := time.Now()
@@ -143,14 +149,14 @@ func (cfg Config) Run(ctx context.Context) error {
 		if task == nil {
 			if err != nil {
 				log.Print("claim temporarily unavailable")
-				status("暂时无法连接主控，正在重试…")
+				status(Status{State: "正在重试", Message: "暂时无法连接主控，正在重试…"})
 			} else {
-				status("在线，等待任务 · " + strings.Join(w.claim.Models, " / "))
+				status(Status{State: "等待任务", Message: "在线，等待任务", Online: true})
 			}
 			wait(ctx, 3*time.Second)
 			continue
 		}
-		status("正在处理任务…")
+		status(Status{State: "正在合成", Message: "正在处理任务…", Online: true})
 		err = w.process(ctx, task, started)
 		if ctx.Err() != nil {
 			break
@@ -160,9 +166,9 @@ func (cfg Config) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			log.Print(err)
-			status("任务未完成：" + err.Error())
+			status(Status{State: "任务中断", Message: "任务未完成：" + err.Error()})
 		} else {
-			status("任务已上传")
+			status(Status{State: "任务完成", Message: "任务已上传", Online: true})
 		}
 	}
 	return nil

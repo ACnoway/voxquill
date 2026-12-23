@@ -64,6 +64,10 @@ unset pass
 
 ### Windows 便携版（当前源码，v0.1.0 旧包仅支持命令行）
 
+![声笺 Windows Worker：左侧配置本地环境与主控，右侧查看节点与运行记录](docs/worker.png)
+
+右上角显示实时状态：绿色表示已连接，橙色时请查看状态文字与「运行记录」。记录保留本次打开窗口以来最近 50 条消息，不写入配置文件。右侧声波是品牌图案，不代表实时音量。
+
 1. 将新版 `voxquill-worker-windows-amd64.zip` 解压到自己有写权限的目录，双击根目录的 `voxquill-worker.exe`。也可单独使用 EXE，无需安装 GUI 运行库。只构建 Worker：在仓库根目录执行 `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o bin/voxquill-worker.exe ./cmd/worker`（Bash）。
 2. 在「运行目录」点「浏览」，选择含 `envs`、`apps` 的受信任目录，例如 `F:\tts`。在「模型目录」选择**包含 `qwen3` 或 `index-tts` 的那一层**，例如 `D:\语音模型`，留空使用 `F:\tts\models`。点「检查模型」查看每种模型是否已找到或首个缺失的路径。只检查文件，不验证 CUDA，不会下载或搬移权重。
 3. 填写主控地址（例如 `https://tts.example.com`，仅回环地址可用 HTTP）、区分大小写的节点名称和节点令牌，**不是登录密码或个人 API Key**。点「保存并启动」，看到「在线，等待任务」即连接成功。点「停止节点」或关闭窗口会中断当前任务并释放模型；工作台离线状态最多约延迟 40 秒。

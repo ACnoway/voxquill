@@ -8,6 +8,7 @@ import (
 	"github.com/ACnoway/voxquill/internal/wav"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -46,6 +47,33 @@ func testWorker(t *testing.T) *worker {
 		t.Fatal(err)
 	}
 	return w
+}
+
+func TestStatusReflectsSchedulerResponse(t *testing.T) {
+	for _, code := range []int{http.StatusNoContent, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(code)
+			}))
+			defer ts.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var updates []Status
+			cfg := Config{Server: ts.URL, Token: "test-only", Root: t.TempDir(), Mock: true}
+			cfg.Status = func(s Status) {
+				updates = append(updates, s)
+				if len(updates) == 2 {
+					cancel()
+				}
+			}
+			if err := cfg.Run(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if len(updates) != 2 || updates[0].Online || updates[1].Online != (code == http.StatusNoContent) || updates[0].State == updates[1].State {
+				t.Fatalf("unexpected worker status: %+v", updates)
+			}
+		})
+	}
 }
 
 func TestMockLeaseAndUploadRetry(t *testing.T) {
