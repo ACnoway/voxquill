@@ -1,0 +1,219 @@
+// Package node runs a single outbound-only VoxQuill worker.
+package node
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/ACnoway/voxquill/internal/protocol"
+)
+
+var (
+	nodeName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+	jobID    = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+)
+
+type worker struct {
+	client *http.Client
+	server string
+	token  string
+	claim  protocol.Claim
+	engine *engine
+	once   bool
+}
+
+func serverURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("invalid VQ_SERVER")
+	}
+	loopback := net.ParseIP(u.Hostname()).IsLoopback() || strings.EqualFold(u.Hostname(), "localhost")
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+		return "", errors.New("VQ_SERVER requires HTTPS or loopback HTTP")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func validToken(s string) bool {
+	return len(s) > 0 && len(s) <= 8192 && strings.IndexFunc(s, func(r rune) bool {
+		return r < 33 || r > 126
+	}) < 0
+}
+
+func fromEnv() (*worker, error) {
+	server, err := serverURL(os.Getenv("VQ_SERVER"))
+	if err != nil {
+		return nil, err
+	}
+	token := os.Getenv("VQ_WORKER_TOKEN")
+	if !validToken(token) {
+		return nil, errors.New("missing or invalid VQ_WORKER_TOKEN")
+	}
+	name := os.Getenv("VQ_NODE")
+	if name == "" {
+		name = "home-pc"
+	}
+	if !nodeName.MatchString(name) {
+		return nil, errors.New("invalid VQ_NODE")
+	}
+	root := os.Getenv("VQ_ROOT")
+	if root == "" {
+		root = "."
+	}
+	root, err = filepath.Abs(root)
+	if err != nil {
+		return nil, errors.New("invalid VQ_ROOT")
+	}
+	e, err := newEngine(root, os.Getenv("VQ_MOCK") == "1")
+	if err != nil {
+		return nil, err
+	}
+	return &worker{
+		// Never replay the bearer token, lease or audio across redirects.
+		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
+		server: server, token: token, engine: e,
+		claim: protocol.Claim{Node: name, Models: e.models},
+		once:  os.Getenv("VQ_ONCE") == "1",
+	}, nil
+}
+
+// Run reads node settings from the environment and processes one lease at a time.
+func Run(ctx context.Context) error {
+	w, err := fromEnv()
+	if err != nil {
+		return err
+	}
+	defer w.client.CloseIdleConnections()
+	defer w.engine.release()
+	if w.engine.mock {
+		log.Print("smoke test mode: returning synthetic tones, not speech")
+	}
+	log.Printf("worker %s ready: %v", w.claim.Node, w.claim.Models)
+	for ctx.Err() == nil {
+		w.engine.expire()
+		started := time.Now()
+		task, err := w.next(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+		if err != nil && !errors.Is(err, errTransient) {
+			return err
+		}
+		if task == nil {
+			if err != nil {
+				log.Print("claim temporarily unavailable")
+			}
+			wait(ctx, 3*time.Second)
+			continue
+		}
+		err = w.process(ctx, task, started)
+		if ctx.Err() != nil {
+			break
+		}
+		if w.once {
+			return err
+		}
+		if err != nil {
+			log.Print(err)
+		}
+	}
+	return nil
+}
+
+func wait(ctx context.Context, delay time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(delay):
+	}
+}
+
+// A blocked model or upload must never prevent renewal. Count from the start
+// of each successful request, leaving headroom before the 90-second expiry.
+func (w *worker) renew(ctx context.Context, cancel context.CancelFunc, t *protocol.Task, stage *atomic.Value, last time.Time) {
+	tick := time.NewTicker(12 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			started := time.Now()
+			p := protocol.Progress{Stage: stage.Load().(string)}
+			err := w.post(ctx, t, "heartbeat", p)
+			if err == nil {
+				last = started
+			} else if !errors.Is(err, errTransient) || time.Since(last) >= 65*time.Second {
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func (w *worker) process(parent context.Context, t *protocol.Task, started time.Time) error {
+	ctx, cancel := context.WithCancel(parent)
+	var stage atomic.Value
+	stage.Store("preparing")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.renew(ctx, cancel, t, &stage, started)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	// Only fixed diagnostic categories cross the wire. Never forward Python
+	// output, local I/O errors, URLs, private inputs or credentials.
+	err := w.runTask(ctx, t, func(s string) { stage.Store(s) })
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil || errors.Is(err, errLost) {
+		return errLost
+	}
+	stage.Store("failed")
+	if report := w.post(ctx, t, "fail", protocol.Failure{Error: err.Error()}); report != nil {
+		return fmt.Errorf("%w; failure report not acknowledged", err)
+	}
+	return err
+}
+
+func (w *worker) runTask(ctx context.Context, t *protocol.Task, setStage func(string)) error {
+	dir, err := os.MkdirTemp(w.engine.temp, "vq-")
+	if err != nil {
+		return errors.New("temporary storage unavailable")
+	}
+	defer os.RemoveAll(dir)
+	ref := ""
+	if t.Request.Model == "Base" || t.Request.Model == "IndexTTS" {
+		setStage("reference")
+		ref = filepath.Join(dir, "reference.wav")
+		if err := w.reference(ctx, t, ref); err != nil {
+			return err
+		}
+	}
+	path := filepath.Join(dir, "audio.wav")
+	if err := w.engine.synthesize(ctx, t, dir, ref, path, setStage); err != nil {
+		if os.Getenv("VQ_DEBUG") == "1" {
+			log.Printf("local %s: %v", t.Request.Model, err)
+		}
+		return errors.New("speech synthesis failed")
+	}
+	setStage("uploading")
+	return w.upload(ctx, t, path)
+}

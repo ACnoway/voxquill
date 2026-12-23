@@ -1,0 +1,14 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!web/
+!engines/
+web/dist/
+web/node_modules/
+web/.npm-cache/
+web/.smoke/
+**/*.local
+**/.env*
+**/__pycache__/

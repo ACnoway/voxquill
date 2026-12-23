@@ -1,0 +1,11 @@
+bin/
+data/
+.env
+.env.*
+!.env.example
+*.exe
+*.log
+*.local
+*.test
+/worker
+/server
