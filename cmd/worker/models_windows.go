@@ -23,12 +23,12 @@ func runtimeCandidate(dir string) bool {
 	return false
 }
 
-func manageModels(parent *wui.Window, dir string, s settings, apply func(map[string]string)) error {
+func manageModels(parent *wui.Window, dir string, s settings, apply func(map[string]string, string)) error {
 	win := wui.NewWindow()
 	win.SetTitle("模型管理 · VoxQuill")
 	win.SetResizable(false)
 	win.SetHasMaxButton(false)
-	win.SetInnerSize(818, 506)
+	win.SetInnerSize(818, 554)
 	win.SetPosition(parent.X()+(parent.Width()-win.Width())/2, parent.Y()+(parent.Height()-win.Height())/2)
 	win.SetBackground(desk)
 	win.SetOnMessage(func(_ uintptr, msg uint32, wp, _ uintptr) (bool, uintptr) {
@@ -57,15 +57,24 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 	}
 	label("共享模型目录", 24, 16, 200).SetFont(font(uiFont, 18, true))
 	label("留空自动查找；也可指定含配置和权重的文件夹。清空后点「刷新」恢复自动。下载无需 Python 或节点令牌。", 24, 48, 775)
-	status := label("", 24, 374, 770)
+	label("下载源", 24, 374, 108)
+	endpoint := wui.NewEditLine()
+	endpoint.SetBounds(138, 370, 476, 28)
+	endpoint.SetText(s.Endpoint)
+	win.Add(endpoint)
+	mirror := button("HF 镜像", 624, 368, 80)
+	mirror.SetOnClick(func() { endpoint.SetText("https://hf-mirror.com") })
+	official := button("官方", 714, 368, 80)
+	official.SetOnClick(func() { endpoint.SetText("") })
+	status := label("", 24, 422, 770)
 	bar := wui.NewProgressBar()
-	bar.SetBounds(24, 406, 770, 12)
+	bar.SetBounds(24, 454, 770, 12)
 	win.Add(bar)
-	refresh := button("刷新", 24, 448, 92)
-	stop := button("取消下载", 548, 448, 106)
+	refresh := button("刷新", 24, 496, 92)
+	stop := button("取消下载", 548, 496, 106)
 	stop.SetEnabled(false)
-	save := button("应用目录", 664, 448, 130)
-	controls := []interface{ SetEnabled(bool) }{refresh, save}
+	save := button("应用设置", 664, 496, 130)
+	controls := []interface{ SetEnabled(bool) }{refresh, save, endpoint, mirror, official}
 	edits := make(map[string]*wui.EditLine)
 	labels := make(map[string]*wui.Label)
 	read := func() map[string]string {
@@ -85,6 +94,11 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 		return cfg.InspectModels()
 	}
 	update := func() []node.ModelStatus {
+		s.Endpoint = strings.TrimSpace(endpoint.Text())
+		if _, err := node.ModelEndpoint(s.Endpoint); err != nil {
+			wui.MessageBoxError("下载源无效", err.Error())
+			return nil
+		}
 		s.ModelDirs = read()
 		items, err := inspect()
 		if err != nil {
@@ -103,7 +117,7 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 	refresh.SetOnClick(func() { update() })
 	save.SetOnClick(func() {
 		if update() != nil {
-			apply(s.ModelDirs)
+			apply(s.ModelDirs, s.Endpoint)
 			win.Close()
 		}
 	})
@@ -143,7 +157,8 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 			if model.Name == "IndexTTS" {
 				size = "含 BigVGAN、CAMPPlus 和 W2V-BERT，约 8.3 GB"
 			}
-			prompt := fmt.Sprintf("从 Hugging Face 下载 %s（%s）到：\n%s\n\n请确认模型许可和可用空间。只补缺失文件，不覆盖已有文件，不安装 Python 或 CUDA。", model.Repo, size, model.Dir)
+			base, _ := node.ModelEndpoint(s.Endpoint)
+			prompt := fmt.Sprintf("从 %s 下载 %s（%s）到：\n%s\n\n仅使用可信源。请确认模型许可和可用空间。只补缺失文件，不覆盖已有文件，不安装 Python 或 CUDA。", base, model.Repo, size, model.Dir)
 			if !wui.MessageBoxYesNo("确认下载 · "+model.Name, prompt) {
 				return
 			}
@@ -152,7 +167,7 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 			}
 			status.SetText("正在获取文件清单…")
 			bar.SetValue(0)
-			runDownload(win, stop, model, func(p node.DownloadProgress) {
+			runDownload(win, stop, model, base, func(p node.DownloadProgress) {
 				status.SetText(progressText(p))
 				bar.SetValue(float64(p.Done) / float64(p.Total))
 			}, func(err error) {
@@ -162,7 +177,7 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 				update()
 				switch {
 				case err == nil:
-					status.SetText(model.Name + " 权重已就绪。请应用目录，回主窗口保存配置并检查运行环境。")
+					status.SetText(model.Name + " 权重已就绪。请应用设置，回主窗口保存配置并检查运行环境。")
 				case errors.Is(err, context.Canceled):
 					status.SetText("已取消，已完成的文件保留。")
 				default:
@@ -178,14 +193,14 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 			w32.SetWindowLongPtr(h, w32.GWL_STYLE, w32.GetWindowLongPtr(h, w32.GWL_STYLE)|w32.SS_NOPREFIX|w32.SS_PATHELLIPSIS)
 		}
 		update()
-		status.SetText("下载使用 Hugging Face 官方仓库；仅补缺，不覆盖共享文件。")
+		status.SetText("留空使用 Hugging Face 官方站；可填写可信的 HF 兼容 HTTPS 地址。HF 镜像为第三方服务。")
 	})
 	return win.ShowModal()
 }
 
 // Keep all native controls on the window thread. A close request waits for
 // cancellation and temporary-file cleanup, just like stopping a worker.
-func runDownload(win *wui.Window, stop *wui.Button, model node.ModelStatus, progress func(node.DownloadProgress), done func(error)) {
+func runDownload(win *wui.Window, stop *wui.Button, model node.ModelStatus, endpoint string, progress func(node.DownloadProgress), done func(error)) {
 	const update = w32.WM_APP + 2
 	hwnd := w32.HWND(win.Handle())
 	ctx, cancel := context.WithCancel(context.Background())
@@ -211,7 +226,7 @@ func runDownload(win *wui.Window, stop *wui.Button, model node.ModelStatus, prog
 		w32.PostMessage(hwnd, update, 0, 0)
 	}
 	go func() {
-		err := model.Download(ctx, func(p node.DownloadProgress) { post(func() { progress(p) }) })
+		err := model.Download(ctx, endpoint, func(p node.DownloadProgress) { post(func() { progress(p) }) })
 		post(func() {
 			cancel()
 			stop.SetEnabled(false)

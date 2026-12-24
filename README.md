@@ -79,12 +79,13 @@ unset pass
 
 ### 共用模型库与按需下载
 
-停止节点后打开「模型管理」。**已有模型不必复制、改名或下载**：在对应行选包含 `config.json`（IndexTTS 为 `config.yaml`）的具体文件夹，例如将 Base 指向另一程序的 `E:\voices\clone`，其余行留空自动查找。点「刷新」查看解析结果，再点「应用目录」→ 主窗口「保存配置」。单独指定的路径优先，找不到也不会偷偷切到别处；清空该行即可恢复自动。`worker.json` 示例片段：
+停止节点后打开「模型管理」。**已有模型不必复制、改名或下载**：在对应行选包含 `config.json`（IndexTTS 为 `config.yaml`）的具体文件夹，例如将 Base 指向另一程序的 `E:\voices\clone`，其余行留空自动查找。点「刷新」查看解析结果，再点「应用设置」→ 主窗口「保存配置」。单独指定的路径优先，找不到也不会偷偷切到别处；清空该行即可恢复自动。`worker.json` 示例片段：
 
 ```json
 {
   "root": "F:\\tts",
   "models": "D:\\AI\\models",
+  "model_endpoint": "https://hf-mirror.com",
   "model_dirs": { "Base": "E:\\voices\\clone", "IndexTTS": "D:\\IndexTTS\\checkpoints" }
 }
 ```
@@ -98,7 +99,9 @@ unset pass
 | Base / CustomVoice / VoiceDesign | `Qwen\Qwen3-TTS-12Hz-1.7B-Base` 等，后缀对应所选模型 | 每种 4.6 GB |
 | IndexTTS | `IndexTeam\IndexTTS-2.5`，含 `qwen0.6bemo4-merge` 和 `hf_cache` | 8.3 GB |
 
-下载仅访问 Hugging Face 及其下载服务（可设 `HTTPS_PROXY`）；IndexTTS 还会从 NVIDIA、FunASR、Facebook 仓库获取 BigVGAN、CAMPPlus 和 W2V-BERT 配套文件。请先核对各模型许可。每次按仓库版本和[固定文件清单](internal/node/models.go)下载，核对大小及 LFS SHA-256 / Git blob ID。已有同名文件不一致会停止，不覆盖、不删除，请另选空目录。取消或失败保留已完成的文件，重试会校验并跳过它们；未完成的单个文件重新下载。不要将多个模型下载到同一个具体目录，也不要往第三方管理的缓存快照里补文件。
+**切换下载源**：在「模型管理 → 下载源」点「HF 镜像」填入第三方 `https://hf-mirror.com`，或粘贴自建的 Hugging Face 兼容 HTTPS 基地址（可带路径前缀，不带账号、密码、查询参数或片段）。点「官方」清空，默认使用 `https://huggingface.co`。下载立即使用框内地址；要保留设置，点「应用设置」再「保存配置」。命令行单独使用 `HF_ENDPOINT`。这不是魔搭原生 API。
+
+源必须支持 `/api/models/{组织}/{仓库}?blobs=true`（含版本、大小和摘要）和 `/{组织}/{仓库}/resolve/{版本}/{文件}`。清单及文件均从所选源请求，允许 HTTPS 重定向至下载服务，可设 `HTTPS_PROXY`；失败不自动换源。**仅使用可信镜像**，校验依据也由源提供，无法防止源本身篡改。IndexTTS 还会从 NVIDIA、FunASR、Facebook 仓库获取 BigVGAN、CAMPPlus 和 W2V-BERT 配套文件。请先核对各模型许可。每次按仓库版本和[固定文件清单](internal/node/models.go)下载，核对大小及 LFS SHA-256 / Git blob ID。已有同名文件不一致会停止，不覆盖、不删除，请另选空目录。取消或失败保留已完成的文件，重试会校验并跳过它们；未完成的单个文件重新下载。不要将多个模型下载到同一个具体目录，也不要往第三方管理的缓存快照里补文件。
 
 ### 命令行与无人值守
 
@@ -117,6 +120,7 @@ $env:VQ_ROOT = 'F:\tts'
 $env:VQ_MODELS = 'D:\AI\models'
 $env:VQ_MODEL_BASE = 'E:\voices\clone'  # 可选，不再自动拼接子目录
 .\voxquill-worker.exe --check-models
+$env:HF_ENDPOINT = 'https://hf-mirror.com'  # 可选；Remove-Item Env:HF_ENDPOINT 恢复官方源
 .\voxquill-worker.exe --download CustomVoice  # 显式下载一种，不再弹窗确认
 ```
 

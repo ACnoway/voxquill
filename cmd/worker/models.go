@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/ACnoway/voxquill/internal/node"
@@ -65,8 +66,12 @@ func modelCommand(ctx context.Context, args []string) error {
 	if len(args) == 2 && args[0] == "--download" {
 		for _, m := range models {
 			if strings.EqualFold(m.Name, args[1]) {
-				fmt.Printf("%s → %s\n", m.Repo, m.Dir)
-				err := m.Download(ctx, func(p node.DownloadProgress) { fmt.Printf("\r%-90s", progressText(p)) })
+				endpoint, err := node.ModelEndpoint(os.Getenv("HF_ENDPOINT"))
+				if err != nil {
+					return err
+				}
+				fmt.Printf("%s/%s → %s\n", endpoint, m.Repo, m.Dir)
+				err = m.Download(ctx, endpoint, func(p node.DownloadProgress) { fmt.Printf("\r%-90s", progressText(p)) })
 				fmt.Println()
 				return err
 			}

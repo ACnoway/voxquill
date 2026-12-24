@@ -11,6 +11,7 @@ import (
 	"hash"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,9 +26,23 @@ type DownloadProgress struct {
 	Done, Total int64
 }
 
+// ModelEndpoint accepts only a local operator's HF-compatible HTTPS base URL.
+// Both the manifest and the files come from this trust boundary.
+func ModelEndpoint(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "https://huggingface.co", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(raw, "?#") {
+		return "", errors.New("下载源须为 HTTPS 基地址，不含账号、密码、查询参数或片段")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
 // Download writes only the selected local model. No scheduler client, token,
-// Python environment or arbitrary repository URL participates in this path.
-func (m ModelStatus) Download(ctx context.Context, progress func(DownloadProgress)) error {
+// Python environment or task-provided URL participates in this path.
+func (m ModelStatus) Download(ctx context.Context, endpoint string, progress func(DownloadProgress)) error {
 	for _, spec := range catalog {
 		if m.Name == spec.name && filepath.IsAbs(m.Dir) {
 			client := &http.Client{Timeout: 2 * time.Hour, CheckRedirect: func(req *http.Request, via []*http.Request) error {
@@ -36,7 +51,7 @@ func (m ModelStatus) Download(ctx context.Context, progress func(DownloadProgres
 				}
 				return nil
 			}}
-			return download(ctx, client, spec, m.Dir, progress)
+			return download(ctx, client, spec, m.Dir, endpoint, progress)
 		}
 	}
 	return errors.New("无效的模型或目录")
@@ -58,20 +73,20 @@ func fetch(ctx context.Context, client *http.Client, url string) (io.ReadCloser,
 			return nil, ctx.Err()
 		}
 		// Redirect URLs can contain signed CDN credentials.
-		return nil, errors.New("无法访问 Hugging Face，请检查网络或代理")
+		return nil, errors.New("无法访问模型源，请检查地址、网络或代理")
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("Hugging Face HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("模型源 HTTP %d", resp.StatusCode)
 	}
 	return resp.Body, nil
 }
 
 // Resolve main once per repository, then use only immutable revision URLs.
-func (s source) manifest(ctx context.Context, client *http.Client) ([]modelFile, error) {
+func (s source) manifest(ctx context.Context, client *http.Client, endpoint string) ([]modelFile, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	body, err := fetch(ctx, client, "https://huggingface.co/api/models/"+s.repo+"?blobs=true")
+	body, err := fetch(ctx, client, endpoint+"/api/models/"+s.repo+"?blobs=true")
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +116,7 @@ func (s source) manifest(ctx context.Context, client *http.Client) ([]modelFile,
 			if b, err := hex.DecodeString(digest); err != nil || len(b) != length || item.Size <= 0 || item.Size > 8<<30 {
 				return nil, fmt.Errorf("无效的文件信息：%s", name)
 			}
-			file = modelFile{filepath.Join(s.prefix, name), "https://huggingface.co/" + s.repo + "/resolve/" + repo.SHA + "/" + name, digest, item.Size}
+			file = modelFile{filepath.Join(s.prefix, name), endpoint + "/" + s.repo + "/resolve/" + repo.SHA + "/" + name, digest, item.Size}
 			break
 		}
 		if file.path == "" {
@@ -112,11 +127,15 @@ func (s source) manifest(ctx context.Context, client *http.Client) ([]modelFile,
 	return files, nil
 }
 
-func download(ctx context.Context, client *http.Client, spec modelSpec, dir string, progress func(DownloadProgress)) error {
+func download(ctx context.Context, client *http.Client, spec modelSpec, dir, endpoint string, progress func(DownloadProgress)) error {
+	endpoint, err := ModelEndpoint(endpoint)
+	if err != nil {
+		return err
+	}
 	var pending []modelFile
 	var p DownloadProgress
 	for _, src := range spec.sources {
-		files, err := src.manifest(ctx, client)
+		files, err := src.manifest(ctx, client, endpoint)
 		if err != nil {
 			return fmt.Errorf("%s: %w", src.repo, err)
 		}

@@ -18,6 +18,14 @@ type modelTransport func(*http.Request) (*http.Response, error)
 
 func (f modelTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func TestInvalidModelEndpoint(t *testing.T) {
+	for _, raw := range []string{"http://mirror.example", "https:///missing", "https://user:secret@mirror.example", "https://mirror.example?key=secret", "https://mirror.example/#part", "relative"} {
+		if _, err := ModelEndpoint(raw); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("invalid endpoint accepted or exposed: %v", err)
+		}
+	}
+}
+
 func TestDownload(t *testing.T) {
 	const rev = "1122334455667788990011223344556677889900"
 	const weights = "verified"
@@ -28,7 +36,7 @@ func TestDownload(t *testing.T) {
 		{"rfilename":"nested/weights","size":8,"lfs":{"sha256":"%x"}},
 		{"rfilename":"../escape","size":1},{"rfilename":"untrusted.py","size":1}]}`,
 		rev, sha1.Sum([]byte("blob 2\x00"+config)), sha256.Sum256([]byte(weights)))
-	for _, test := range []string{"success", "truncated", "corrupt", "cancel", "conflict", "concurrent", "link", "missing metadata"} {
+	for _, test := range []string{"success", "mirror", "truncated", "corrupt", "cancel", "conflict", "concurrent", "link", "missing metadata"} {
 		t.Run(test, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -42,13 +50,17 @@ func TestDownload(t *testing.T) {
 					t.Skip(err)
 				}
 			}
+			host, prefix, endpoint := "huggingface.co", "", ""
+			if test == "mirror" {
+				host, prefix, endpoint = "mirror.example", "/hf", " https://mirror.example/hf/ "
+			}
 			requests := 0
 			client := &http.Client{Transport: modelTransport(func(req *http.Request) (*http.Response, error) {
-				if req.Header.Get("Authorization") != "" || req.URL.Host != "huggingface.co" || req.URL.Scheme != "https" {
+				if req.Header.Get("Authorization") != "" || req.URL.Host != host || !strings.HasPrefix(req.URL.Path, prefix+"/") || req.URL.Scheme != "https" {
 					t.Fatal("unexpected credential or destination")
 				}
 				body := ""
-				switch req.URL.RequestURI() {
+				switch strings.TrimPrefix(req.URL.RequestURI(), prefix) {
 				case "/api/models/Org/Model?blobs=true":
 					body = manifest
 					if test == "missing metadata" {
@@ -76,17 +88,17 @@ func TestDownload(t *testing.T) {
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
 			var last DownloadProgress
-			err := download(ctx, client, spec, dir, func(p DownloadProgress) { last = p })
+			err := download(ctx, client, spec, dir, endpoint, func(p DownloadProgress) { last = p })
 			data, readErr := os.ReadFile(path)
-			if (err == nil) != (test == "success") {
+			if (err == nil) != (test == "success" || test == "mirror") {
 				t.Fatalf("unexpected result: %v", err)
 			}
 			switch test {
-			case "success":
+			case "success", "mirror":
 				if string(data) != weights || last.Done != 10 || last.Total != 10 || requests != 2 {
 					t.Fatal(string(data), last, requests)
 				}
-				if err := download(ctx, client, spec, dir, nil); err != nil || requests != 2 {
+				if err := download(ctx, client, spec, dir, endpoint, nil); err != nil || requests != 2 {
 					t.Fatal("existing files not reused", err, requests)
 				}
 			case "conflict":

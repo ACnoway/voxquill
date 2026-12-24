@@ -16,13 +16,14 @@ func TestPortableSettings(t *testing.T) {
 	if err != nil || root != dir || models != filepath.Join(dir, "models") {
 		t.Fatalf("defaults: %s, %s, %v", root, models, err)
 	}
+	s.Endpoint = "https://mirror.example/hf"
 	s.Root = filepath.Join(dir, "本地环境")
 	s.Models = filepath.Join(dir, "my models")
 	if err := s.save(dir); err != nil {
 		t.Fatal(err)
 	}
 	s, err = loadSettings(dir)
-	if err != nil || s.Root != "本地环境" || s.Models != "my models" {
+	if err != nil || s.Root != "本地环境" || s.Models != "my models" || s.Endpoint != "https://mirror.example/hf" {
 		t.Fatalf("portable save: %v, %v", s, err)
 	}
 	moved := t.TempDir()

@@ -15,6 +15,7 @@ type settings struct {
 	Node      string            `json:"node"`
 	Root      string            `json:"root"`
 	Models    string            `json:"models"`
+	Endpoint  string            `json:"model_endpoint,omitempty"`
 	ModelDirs map[string]string `json:"model_dirs,omitempty"`
 	Protected []byte            `json:"token_dpapi,omitempty"`
 }

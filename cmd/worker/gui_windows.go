@@ -151,7 +151,7 @@ func showWindow(dir string) error {
 	})
 	read := func() settings {
 		return settings{
-			Root: strings.TrimSpace(root.Text()), ModelDirs: s.ModelDirs, Models: strings.TrimSpace(models.Text()),
+			Root: strings.TrimSpace(root.Text()), ModelDirs: s.ModelDirs, Endpoint: s.Endpoint, Models: strings.TrimSpace(models.Text()),
 			Server: strings.TrimSpace(server.Text()), Node: strings.TrimSpace(name.Text()),
 		}
 	}
@@ -170,11 +170,12 @@ func showWindow(dir string) error {
 		wui.MessageBoxInfo(title, "程序目录及上级目录未找到运行环境，请浏览选择包含 envs 的目录。")
 	})
 	manage.SetOnClick(func() {
-		if err := manageModels(win, dir, read(), func(paths map[string]string) {
+		if err := manageModels(win, dir, read(), func(paths map[string]string, endpoint string) {
+			s.Endpoint = endpoint
 			s.ModelDirs = paths
 			d.custom = len(paths) > 0
 			d.Paint()
-			report("模型目录已应用，点击「保存配置」保留设置。")
+			report("模型设置已应用，点击「保存配置」保留设置。")
 		}); err != nil {
 			wui.MessageBoxError(title, err.Error())
 		}
