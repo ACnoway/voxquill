@@ -158,6 +158,12 @@ F:\tts\                              # VQ_ROOT
 
 旧 `voices/`、`outputs/` **不会自动上传**。如需迁移，登录后在音色库上传有权使用的 1–30 秒 PCM16 WAV（单/双声道，8–96 kHz，≤16 MiB），补充参考原文。仅使用已获授权的声音及文本，独立核对模型和组件许可。
 
+### 把已生成的作品存为音色
+
+在工作台打开「音色库 → 新增参考音色 → 从生成历史选择」。可按台词、音色或日期搜索，选择后试听，核对自动填入的参考原文（最多 2000 字），填写音色名称并点「保存并选用」。也可以直接点生成历史中的书签加号或试听台的「存为音色」。切换来源或重选会清空上一次的音频和原文；已有音色仍只能编辑名称与原文。
+
+列表使用当前账号面板中的生成历史（最近 250 条任务中已完成且时长为 1–30 秒的作品）。保存时只提交任务 ID 和音色信息，由主控在服务器上读取并校验音频，无需手动下载再上传。更长的作品请先剪成合适的短 WAV，再用「本地上传」。
+
 ## 3. 异步 API
 
 在「账号设置 → 个人密钥」生成、轮换或撤销 API Key；也可在主控运行 `docker compose exec server voxquill-server api-key owner`，仅输出一次。把它保存在调用端的 `VQ_API_KEY`，不要把 Worker 令牌发给浏览器或普通用户。
@@ -175,7 +181,7 @@ curl -fsS "$base/api/jobs/$id/audio" -H "Authorization: Bearer $VQ_API_KEY" -o o
 
 - `POST /api/jobs` 接收 [Request](internal/protocol/protocol.go) 数组；每批 ≤100 条、总计 ≤20000 字；每用户最多 200 条未完成任务。`Base` 和 `IndexTTS` 的 `voice` 填 `GET /api/voices` 返回的音色 ID。`VoiceDesign` 需 `instructions`。
 - `GET /api/jobs` 返回最近 250 条和未完成任务；`POST /api/jobs/{id}/cancel` 取消；`POST /api/bundle` 发 `{"ids":["…"]}`，最多 100 条、1 GiB。单个任务结果 ≤128 MiB。
-- `POST /api/voices` 为 multipart，字段 `name`、`transcript`、`file` 或 `source`（生成结果 ID）。`PATCH /api/voices/{id}` 更新名称与原文。
+- `POST /api/voices` 为 multipart，字段 `name`、`transcript`、`file` 或 `source`（本人已完成任务的 ID，二选一，音频均须符合参考音色限制）。`PATCH /api/voices/{id}` 更新名称与原文。
 - 这是异步接口，不兼容旧版同步 `/v1/audio/speech`。运行中任务取消后节点可能要等到下一次心跳才停止。
 
 ## 4. 开发与验证

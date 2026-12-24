@@ -43,6 +43,12 @@ export function validatePassword(password: string) {
   const bytes = new TextEncoder().encode(password).length
   if (bytes < 12 || bytes > 72) throw Error(`密码需为 ${passwordHint}，当前 ${bytes} 字节`)
 }
+export const canCapture = (j: Job) => j.state === 'done' && j.seconds >= 1 && j.seconds <= 30
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+export const jobDate = (j: Job) => dateFormat.format(new Date(j.created_at))
+export function matchesJob(j: Job, voices: Voice[], term: string) {
+  return !term || [j.request.input, describe(j, voices), jobDate(j), j.created_at, j.id].join(' ').toLowerCase().includes(term)
+}
 export const active = (j: Job) => j.state === 'queued' || j.state === 'running'
 export const jobPath = (id: string) => `/api/jobs/${encodeURIComponent(id)}`
 export const voicePath = (id: string) => `/api/voices/${encodeURIComponent(id)}`

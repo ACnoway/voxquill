@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Archive, AudioLines, Download, History, ListMusic, Play, RefreshCw, RotateCcw, Search } from 'lucide-vue-next'
-import { active, api, describe, jobPath, message, models, states, type Job, type Voice } from './studio'
+import { Archive, AudioLines, BookmarkPlus, Download, History, ListMusic, Play, RefreshCw, RotateCcw, Search } from 'lucide-vue-next'
+import { active, api, canCapture, describe, jobDate, jobPath, matchesJob, message, models, states, type Job, type Voice } from './studio'
 
 const props = defineProps<{ jobs: Job[]; current?: string; voices: Voice[]; polling: boolean }>()
-const emit = defineEmits<{ refresh: []; select: [Job]; restore: [Job]; notify: [string, boolean?] }>()
+const emit = defineEmits<{ refresh: []; select: [Job]; capture: [Job]; restore: [Job]; notify: [string, boolean?] }>()
 const tab = ref<'queue'|'history'>('history')
 const search = ref('')
 const filter = ref('')
@@ -13,12 +13,11 @@ const cancelling = ref(new Set<string>())
 const packing = ref(false)
 const running = computed(() => props.jobs.filter(active).reverse())
 const queue = computed(() => [...running.value, ...props.jobs.filter(j => !active(j)).slice(0, 10)])
-const date = (j: Job) => new Date(j.created_at).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 const title = (j: Job) => describe(j, props.voices)
 const history = computed(() => props.jobs.filter(j => {
   if (j.state !== 'done' || (filter.value && filter.value !== j.request.model)) return false
   const term = search.value.trim().toLowerCase()
-  return !term || [j.request.input, title(j), date(j), j.created_at, j.id].join(' ').toLowerCase().includes(term)
+  return matchesJob(j, props.voices, term)
 }))
 const items = computed(() => tab.value === 'queue' ? queue.value : history.value)
 const visible = computed(() => history.value.slice(0, 100).map(j => j.id))
@@ -80,12 +79,13 @@ async function pack() {
       <article v-for="j in items" :key="j.id" :class="[j.state, { current: current === j.id }]" :data-id="j.id">
         <input v-if="tab === 'history'" type="checkbox" :checked="selected.has(j.id)" :aria-label="'选择 ' + j.request.input.slice(0, 20)" @change="toggle(j.id, $event)"/>
         <button v-if="j.state === 'done'" class="listen-row" :title="'在试听台打开：' + j.request.input.slice(0, 100)" @click="emit('select', j)">
-          <span class="disc"><Play/></span><span class="info"><b>{{ j.request.input }}</b><small>{{ date(j) }} · {{ title(j) }} · {{ j.seconds.toFixed(1) }}s</small></span>
+          <span class="disc"><Play/></span><span class="info"><b>{{ j.request.input }}</b><small>{{ jobDate(j) }} · {{ title(j) }} · {{ j.seconds.toFixed(1) }}s</small></span>
         </button>
         <div v-else class="info"><b>{{ j.request.input }}</b><small>{{ title(j) }} · <strong>{{ states[j.state] }}</strong>{{ active(j) && j.stage ? ' · ' + j.stage : '' }}</small><small v-if="j.error" class="error">{{ j.error }}</small></div>
         <button v-if="active(j)" class="plain cancel" :disabled="cancelling.has(j.id)" @click="cancel(j)">取消</button>
         <template v-else>
           <button class="plain reuse" title="复用参数" aria-label="复用参数" @click="emit('restore', j)"><RotateCcw/></button>
+          <button v-if="j.state === 'done'" class="plain capture" :disabled="!canCapture(j)" :title="canCapture(j) ? '存为音色' : '仅支持 1–30 秒音频'" aria-label="存为音色" @click="emit('capture', j)"><BookmarkPlus/></button>
           <a v-if="j.state === 'done'" class="plain" title="下载 WAV" aria-label="下载 WAV" :href="jobPath(j.id) + '/audio'" :download="j.id + '.wav'"><Download/></a>
         </template>
       </article>

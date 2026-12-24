@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { AudioLines, BookmarkPlus, Download, Headphones, Pause, Pin, Play, RotateCcw, X } from 'lucide-vue-next'
-import { describe, jobPath, type Job, type Voice } from './studio'
+import { canCapture, describe, jobPath, type Job, type Voice } from './studio'
 
 const props = defineProps<{ job?: Job; pinned?: Job; voices: Voice[] }>()
 const emit = defineEmits<{ pin: [Job?]; restore: [Job]; capture: [Job]; notify: [string, boolean?] }>()
@@ -58,7 +58,7 @@ function seek(e: Event) {
   elapsed.value = (e.target as HTMLInputElement).valueAsNumber
   player.value.currentTime = elapsed.value
 }
-defineExpose({ playing, play })
+defineExpose({ playing, play, pause: () => player.value?.pause() })
 </script>
 
 <template>
@@ -89,7 +89,7 @@ defineExpose({ playing, play })
     <div v-if="current" class="row exports">
       <a id="download" :href="url" :download="current.id + '.wav'"><Download/>下载 WAV</a>
       <button id="restore" @click="emit('restore', current)"><RotateCcw/>复用参数</button>
-      <button id="capture" :disabled="current.seconds < 1 || current.seconds > 30" title="可保存 1–30 秒音频" @click="emit('capture', current)"><BookmarkPlus/>存为音色</button>
+      <button id="capture" :disabled="!canCapture(current)" title="可保存 1–30 秒音频" @click="emit('capture', current)"><BookmarkPlus/>存为音色</button>
     </div>
   </section>
 </template>

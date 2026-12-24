@@ -186,27 +186,43 @@ func workflow(t *testing.T, dsn string) {
 	if err != nil || len(archive.File) != 1 {
 		t.Fatal("bad zip")
 	}
-	var form bytes.Buffer
-	m := multipart.NewWriter(&form)
-	m.WriteField("name", "测试音色")
-	m.WriteField("transcript", "原文")
-	file, _ := m.CreateFormFile("file", "test.wav")
-	file.Write(audio)
-	m.Close()
-	r := httptest.NewRequest("POST", "/api/voices", &form)
-	r.Header.Set("Content-Type", m.FormDataContentType())
-	r.Header.Set("Authorization", "Bearer "+user)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	var v Voice
-	if w.Code != 201 || json.Unmarshal(w.Body.Bytes(), &v) != nil {
-		t.Fatalf("voice upload: %d %s", w.Code, w.Body)
+	addVoice := func(key, source string, want int) Voice {
+		t.Helper()
+		var form bytes.Buffer
+		m := multipart.NewWriter(&form)
+		m.WriteField("name", "测试音色")
+		m.WriteField("transcript", "原文")
+		if source != "" {
+			m.WriteField("source", source)
+		} else {
+			file, _ := m.CreateFormFile("file", "test.wav")
+			file.Write(audio)
+		}
+		m.Close()
+		r := httptest.NewRequest("POST", "/api/voices", &form)
+		r.Header.Set("Content-Type", m.FormDataContentType())
+		r.Header.Set("Authorization", "Bearer "+key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		var v Voice
+		if w.Code != want || want == 201 && json.Unmarshal(w.Body.Bytes(), &v) != nil {
+			t.Fatalf("create voice: %d %s", w.Code, w.Body)
+		}
+		return v
 	}
+	addVoice(other, task.ID, 404)
+	captured := addVoice(user, task.ID, 201)
+	if captured.Transcript != "原文" || !bytes.Equal(call("GET", "/api/voices/"+captured.ID+"/audio", user, "", nil, 200).Body.Bytes(), audio) {
+		t.Fatal("voice from completed job lost transcript or audio")
+	}
+	call("GET", "/api/voices/"+captured.ID+"/audio", other, "", nil, 404)
+	v := addVoice(user, "", 201)
 	call("GET", "/api/voices/"+v.ID+"/audio", other, "", nil, 404)
 	clone := fmt.Sprintf(`[{"model":"Base","input":"hello","voice":%q}]`, v.ID)
 	call("POST", "/api/jobs", other, "", clone, 400)
 	call("POST", "/api/jobs", user, "", clone, 202)
 	ref := getTask()
+	addVoice(user, ref.ID, 404)
 	if ref.Transcript != "原文" {
 		t.Fatal("lost transcript")
 	}

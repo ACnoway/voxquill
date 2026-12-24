@@ -143,11 +143,11 @@ void refresh()
       <Composer ref="composer" :voices="voices" :draft-key="draftKey" :offline="status?.online === false" @library="library?.open()" @submitted="submitted" @notify="notify" />
       <div class="rack">
         <Monitor ref="monitor" :job="selected" :pinned="pinned" :voices="voices" @pin="pinned = $event" @restore="composer?.restore($event)" @capture="library?.open($event)" @notify="notify" />
-        <Ledger ref="ledger" :jobs="jobs" :voices="voices" :current="selected?.id" :polling="polling" @refresh="refresh(true)" @select="select" @restore="composer?.restore($event)" @notify="notify" />
+        <Ledger ref="ledger" :jobs="jobs" :voices="voices" :current="selected?.id" :polling="polling" @refresh="refresh(true)" @select="select" @capture="library?.open($event)" @restore="composer?.restore($event)" @notify="notify" />
       </div>
     </main>
     <footer>VOXQUILL &nbsp; / &nbsp; 声笺 <span>请仅使用自有或已获授权的声音和文本</span></footer>
   </div>
-  <Library ref="library" :voices="voices" @saved="saved" />
+  <Library ref="library" :jobs="jobs" :voices="voices" @preview="monitor?.pause()" @saved="saved" />
   <div id="toast" v-if="toast" role="status" :class="{ failed }">{{ toast }} <button class="plain" aria-label="关闭消息" @click="toast = ''"><X/></button></div>
 </template>

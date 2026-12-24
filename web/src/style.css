@@ -189,6 +189,17 @@ dialog::backdrop { background: #1029227d; backdrop-filter: blur(4px) }
 body:has(dialog[open]) { overflow: hidden }
 fieldset { border: 0; padding: 0; margin-top: 18px; display: grid; gap: 15px; min-inline-size: 0 }
 .upload { color: var(--green); background: var(--mint); padding: 15px; border-radius: 11px; border: 1px dashed #abc5b4 }
+#modal fieldset { grid-template-columns: minmax(0, 1fr) }
+.source-tabs { display: grid; grid-template-columns: 1fr 1.35fr; padding: 4px; border-radius: 12px; background: #eeefe9 }
+.source-tabs button { min-height: 36px; font-size: 13px; color: var(--muted) }
+.source-tabs button[aria-pressed=true] { background: white; color: var(--green); box-shadow: 0 1px 4px #153f2c16 }
+.source-picker { display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr) }
+.source-list { overflow-y: auto; max-height: min(23dvh, 180px); scrollbar-width: thin }
+.source-list button, .selected-source { width: 100%; text-align: left; padding: 9px 12px; border-radius: 10px }
+.source-list button:focus-visible { outline-offset: -3px }
+.source-list button:hover, .selected-source { background: var(--mint); color: var(--deep) }
+.selected-source button { flex-shrink: 0; color: var(--green) }
+.source-list p { padding: 12px; color: var(--muted); font-size: 13px }
 #file { width: 100%; font-weight: 400 }
 #file::file-selector-button { background: white; color: var(--deep); border: 0; border-radius: 5px; padding: 7px 10px; margin-right: 12px; cursor: pointer }
 .entrance { min-height: 100dvh; display: grid; place-items: center; padding: 32px 16px }
