@@ -19,7 +19,7 @@ const (
 
 // Retain the native BUTTON for focus, keyboard input, accessible name and
 // click/check state. Only the paint and hover feedback are customized.
-func styleButton(handle uintptr, style buttonStyle) {
+func styleButton(handle uintptr, style buttonStyle, l *layout) {
 	hover := false
 	hand := w32.LoadCursor(0, w32.MakeIntResource(w32.IDC_HAND))
 	proc := syscall.NewCallback(func(h w32.HWND, msg uint32, wp, lp, id, data uintptr) uintptr {
@@ -27,11 +27,11 @@ func styleButton(handle uintptr, style buttonStyle) {
 		case w32.WM_PAINT:
 			var ps w32.PAINTSTRUCT
 			dc := w32.BeginPaint(h, &ps)
-			drawButton(h, dc, style, hover)
+			drawButton(h, dc, style, hover, l)
 			w32.EndPaint(h, &ps)
 			return 0
 		case w32.WM_PRINTCLIENT:
-			drawButton(h, w32.HDC(wp), style, hover)
+			drawButton(h, w32.HDC(wp), style, hover, l)
 			return 0
 		case w32.WM_ERASEBKGND:
 			return 1
@@ -58,7 +58,8 @@ func styleButton(handle uintptr, style buttonStyle) {
 	w32.InvalidateRect(w32.HWND(handle), nil, false)
 }
 
-func drawButton(h w32.HWND, dc w32.HDC, style buttonStyle, hover bool) {
+func drawButton(h w32.HWND, dc w32.HDC, style buttonStyle, hover bool, l *layout) {
+	px := l.px
 	r := w32.GetClientRect(h)
 	w, height := int(r.Right), int(r.Bottom)
 	bg, fill, stroke, ink := paper, paper, rgb(0xbfd0c8), deep
@@ -98,11 +99,11 @@ func drawButton(h w32.HWND, dc w32.HDC, style buttonStyle, hover bool) {
 		if w32.GetFocus() != h {
 			stroke = fill
 		}
-		box(dc, 0, height/2-10, 34, 20, 10, fill, stroke)
-		box(dc, x, height/2-7, 14, 14, 7, white, white)
-		r.Left = 44
+		box(dc, 0, height/2-px(10), px(34), px(20), px(10), fill, stroke)
+		box(dc, px(x), height/2-px(7), px(14), px(14), px(7), white, white)
+		r.Left = int32(px(44))
 	} else {
-		box(dc, 0, 0, w, height, 9, fill, stroke)
+		box(dc, 0, 0, w, height, px(9), fill, stroke)
 		if w32.SendMessage(h, w32.BM_GETSTATE, 0, 0)&w32.BST_PUSHED != 0 {
 			r.Top += 2
 		}
@@ -117,19 +118,20 @@ func drawButton(h w32.HWND, dc w32.HDC, style buttonStyle, hover bool) {
 	text := w32.GetWindowText(h)
 	if style == browseButton {
 		// A folder tab and an outlined pocket, like the studio's line icons.
-		box(dc, 14, 13, 8, 6, 2, fill, ink)
-		box(dc, 14, 15, 16, 11, 2, fill, ink)
-		r.Left = 22
+		box(dc, px(14), px(13), px(8), px(6), px(2), fill, ink)
+		box(dc, px(14), px(15), px(16), px(11), px(2), fill, ink)
+		r.Left = int32(px(22))
 	}
 	if style == startButton && enabled {
+		x := w/2 - px(49)
 		if text == "保存并启动" {
 			w32.SetDCBrushColor(dc, w32.COLORREF(ink))
 			w32.SetDCPenColor(dc, w32.COLORREF(ink))
-			w32.Polygon(dc, []w32.POINT{{X: 56, Y: 17}, {X: 67, Y: 24}, {X: 56, Y: 31}})
+			w32.Polygon(dc, []w32.POINT{{X: int32(x), Y: int32(px(17))}, {X: int32(x + px(11)), Y: int32(px(24))}, {X: int32(x), Y: int32(px(31))}})
 		} else {
-			box(dc, 63, 18, 12, 12, 3, ink, ink)
+			box(dc, x+px(8), px(18), px(12), px(12), px(3), ink, ink)
 		}
-		r.Left = 21
+		r.Left = int32(px(22))
 	}
 	w32.DrawText(dc, text, r, flags)
 }

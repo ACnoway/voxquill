@@ -30,6 +30,7 @@ func desktop() bool {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	enableDPI()
 	// The shell folder picker requires a single-threaded COM apartment.
 	if windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED) == nil {
 		defer windows.CoUninitialize()
@@ -52,10 +53,6 @@ func showWindow(dir string) error {
 	secret, decryptErr := s.tokenData(s.Protected, false)
 	win := wui.NewWindow()
 	win.SetTitle(title)
-	win.SetResizable(false)
-	win.SetHasMaxButton(false)
-	win.SetInnerSize(windowW, windowH)
-	win.SetPosition(max(0, (w32.GetSystemMetrics(w32.SM_CXSCREEN)-win.Width())/2), max(0, (w32.GetSystemMetrics(w32.SM_CYSCREEN)-win.Height())/2))
 	d := newDashboard(win)
 	d.custom = len(s.ModelDirs) > 0
 	var inputs []interface{ SetEnabled(bool) }
@@ -65,21 +62,23 @@ func showWindow(dir string) error {
 		b.SetBounds(x, y, w, h)
 		b.SetText(text)
 		win.Add(b)
-		styles = append(styles, func() { styleButton(b.Handle(), style) })
+		styles = append(styles, func() { styleButton(b.Handle(), style, d.layout) })
 		return b
 	}
-	field := func(label, value, hint string, y, width int) *wui.EditLine {
+	field := func(label, value, hint string, y, width, row int) *wui.EditLine {
 		e := wui.NewEditLine()
 		e.SetBounds(138, y+8, width-24, 22)
 		e.SetText(value)
 		win.Add(e)
+		d.form(e, row, true)
 		d.fields = append(d.fields, input{e, label, hint})
 		inputs = append(inputs, e)
 		return e
 	}
-	directory := func(text, value, prompt string, y int) *wui.EditLine {
-		e := field(text, value, prompt, y, 290)
+	directory := func(text, value, prompt string, y, row int) *wui.EditLine {
+		e := field(text, value, prompt, y, 290, row)
 		browse := button("浏览", 426, y, 80, 38, browseButton)
+		d.form(browse, row, false)
 		browse.SetOnClick(func() {
 			picker := wui.NewFolderSelectDialog()
 			picker.SetTitle(prompt)
@@ -90,47 +89,48 @@ func showWindow(dir string) error {
 		inputs = append(inputs, browse)
 		return e
 	}
-	root := directory("运行目录", s.Root, "选择包含 envs、apps 的目录", 160)
-	models := directory("模型库", s.Models, "选择共享模型库或模型目录", 210)
-	server := field("主控地址", s.Server, "https://tts.example.com", 360, 380)
-	name := field("节点名称", s.Node, "与主控中的节点名称一致", 410, 380)
+	root := directory("运行目录", s.Root, "选择包含 envs、apps 的目录", 160, 1)
+	models := directory("模型库", s.Models, "选择共享模型库或模型目录", 210, 2)
+	server := field("主控地址", s.Server, "https://tts.example.com", 360, 380, 4)
+	name := field("节点名称", s.Node, "与主控中的节点名称一致", 410, 380, 5)
 	d.name = name
-	token := field("节点令牌", string(secret), "粘贴「节点管理」签发的令牌", 460, 380)
+	token := field("节点令牌", string(secret), "粘贴「节点管理」签发的令牌", 460, 380, 6)
 	token.SetIsPassword(true)
 	remember := wui.NewCheckBox()
 	remember.SetBounds(126, 514, 380, 30)
-	remember.SetFont(font(uiFont, 13, false))
+	d.layout.style(remember, 14, false)
+	d.form(remember, 7, true)
 	remember.SetText("记住令牌 · 仅限当前 Windows 用户解密")
 	remember.SetChecked(len(secret) != 0)
 	win.Add(remember)
 	output := wui.NewTextEdit()
 	output.SetBounds(574, 388, 292, 94)
-	output.SetFont(font(uiFont, 13, false))
+	d.layout.style(output, 14, false)
+	d.layout.rules[output] = func(dx, dy int) (int, int, int, int) { return leftGain(dx), 0, dx - leftGain(dx), dy }
 	output.SetReadOnly(true)
 	output.SetWordWrap(true)
 	win.Add(output)
 	var history []string
-	showScroll := windows.NewLazySystemDLL("user32.dll").NewProc("ShowScrollBar")
+
 	report := func(text string) {
 		history = append(history, time.Now().Format("15:04:05")+"   "+text)
 		history = history[max(0, len(history)-50):]
 		lines := strings.Join(history, "\r\n")
 		output.SetText(lines)
-		const sbVert = 1
-		var scroll uintptr
-		if w32.SendMessage(w32.HWND(output.Handle()), w32.EM_GETLINECOUNT, 0, 0) > 4 {
-			scroll = 1
-		}
-		showScroll.Call(output.Handle(), sbVert, scroll)
 		output.SetCursorPosition(len([]rune(lines)))
 	}
 	find := button("查找环境", 206, 112, 94, 34, checkButton)
 	manage := button("模型管理", 309, 112, 94, 34, checkButton)
 	check := button("检查模型", 412, 112, 94, 34, checkButton)
+	for _, b := range []*wui.Button{find, manage, check} {
+		d.form(b, 0, false)
+	}
 	inputs = append(inputs, find, manage)
 	save := button("保存配置", 550, 520, 120, 48, saveButton)
 	start := button("保存并启动", 682, 520, 208, 48, startButton)
-	start.SetFont(font(uiFont, 15, true))
+	d.layout.style(start, 16, true)
+	d.layout.rules[save] = func(dx, dy int) (int, int, int, int) { return leftGain(dx), dy, 0, 0 }
+	d.layout.rules[start] = func(dx, dy int) (int, int, int, int) { return leftGain(dx), dy, dx - leftGain(dx), 0 }
 	inputs = append(inputs, remember, check, save)
 	win.Add(d.PaintBox)
 	win.SetOnShow(func() {
@@ -138,7 +138,7 @@ func showWindow(dir string) error {
 		for _, apply := range styles {
 			apply()
 		}
-		styleButton(remember.Handle(), tokenSwitch)
+		styleButton(remember.Handle(), tokenSwitch, d.layout)
 		// Never send a prefilled credential to an edited destination.
 		clearToken := func() { token.SetText("") }
 		server.SetOnTextChange(clearToken)
@@ -233,9 +233,14 @@ func showWindow(dir string) error {
 		}
 		report("正在检查本地环境…")
 		runSession(win, start, cfg, func(status node.Status) {
+			if status.Phase != "" && d.status.Phase == "" {
+				d.started = time.Now()
+			}
 			d.status = status
 			d.Paint()
-			report(status.Message)
+			if status.Message != "" {
+				report(status.Message)
+			}
 		}, func() {
 			for _, c := range inputs {
 				c.SetEnabled(true)

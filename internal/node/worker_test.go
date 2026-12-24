@@ -76,8 +76,31 @@ func TestStatusReflectsSchedulerResponse(t *testing.T) {
 	}
 }
 
+func TestTaskProgress(t *testing.T) {
+	for i := 1; i <= 3; i++ {
+		stage := taskStage{name: "synthesizing", current: i, total: 3}
+		p := stage.local("Base")
+		if p.Completed != i-1 || p.Total != 3 || p.Model != "Base" || (p.Message != "") != (i == 1) {
+			t.Fatal(p)
+		}
+		if i == 2 && (stage.wire() != "synthesizing 2/3" || p.Phase != "正在合成 · 2/3") {
+			t.Fatal(stage, p)
+		}
+	}
+	if p := (taskStage{name: "uploading", total: 3}).local("Base"); p.Completed != 3 || p.Phase != "上传结果" {
+		t.Fatal(p)
+	}
+}
+
 func TestMockLeaseAndUploadRetry(t *testing.T) {
 	w := testWorker(t)
+	var phases []string
+	w.status = func(s Status) {
+		phases = append(phases, s.Phase)
+		if s.Model != "Base" || !s.Online {
+			t.Error(s)
+		}
+	}
 	var first []byte
 	var puts, refs int
 	w.client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) {
@@ -128,6 +151,9 @@ func TestMockLeaseAndUploadRetry(t *testing.T) {
 	}
 	if err := w.process(ctx, task, time.Now()); err != nil {
 		t.Fatal(err)
+	}
+	if strings.Join(phases, ", ") != "准备任务, 下载参考音频, 上传结果" {
+		t.Fatal(phases)
 	}
 	if refs != 1 || puts != 2 {
 		t.Fatalf("references=%d uploads=%d", refs, puts)

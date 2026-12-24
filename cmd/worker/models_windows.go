@@ -26,10 +26,17 @@ func runtimeCandidate(dir string) bool {
 func manageModels(parent *wui.Window, dir string, s settings, apply func(map[string]string, string)) error {
 	win := wui.NewWindow()
 	win.SetTitle("模型管理 · VoxQuill")
-	win.SetResizable(false)
-	win.SetHasMaxButton(false)
-	win.SetInnerSize(818, 554)
-	win.SetPosition(parent.X()+(parent.Width()-win.Width())/2, parent.Y()+(parent.Height()-win.Height())/2)
+	layout := newLayout(win, parent, 818, 554, 930, 600)
+	// Share additional height between model rows; keep the actions at the bottom.
+	row := func(c wui.Control, index int, stretch bool) {
+		layout.rules[c] = func(dx, dy int) (int, int, int, int) {
+			y := dy * index / 5
+			if stretch {
+				return 0, y, dx, 0
+			}
+			return dx, y, 0, 0
+		}
+	}
 	win.SetBackground(desk)
 	win.SetOnMessage(func(_ uintptr, msg uint32, wp, _ uintptr) (bool, uintptr) {
 		if msg != w32.WM_CTLCOLORSTATIC {
@@ -55,9 +62,9 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 		win.Add(b)
 		return b
 	}
-	label("共享模型目录", 24, 16, 200).SetFont(font(uiFont, 18, true))
-	label("留空自动查找；也可指定含配置和权重的文件夹。清空后点「刷新」恢复自动。下载无需 Python 或节点令牌。", 24, 48, 775)
-	label("下载源", 24, 374, 108)
+	layout.style(label("共享模型目录", 24, 16, 200), 18, true)
+	label("留空自动查找，或指定含配置和权重的目录。清空后点「刷新」恢复自动。下载无需 Python 或令牌。", 24, 48, 775)
+	layout.rules[label("下载源", 24, 374, 108)] = func(dx, dy int) (int, int, int, int) { return 0, dy, 0, 0 }
 	endpoint := wui.NewEditLine()
 	endpoint.SetBounds(138, 370, 476, 28)
 	endpoint.SetText(s.Endpoint)
@@ -74,6 +81,13 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 	stop := button("取消下载", 548, 496, 106)
 	stop.SetEnabled(false)
 	save := button("应用设置", 664, 496, 130)
+	for _, c := range []wui.Control{endpoint, status, bar} {
+		row(c, 5, true)
+	}
+	for _, c := range []wui.Control{stop, save, mirror, official} {
+		row(c, 5, false)
+	}
+	layout.rules[refresh] = func(dx, dy int) (int, int, int, int) { return 0, dy, 0, 0 }
 	controls := []interface{ SetEnabled(bool) }{refresh, save, endpoint, mirror, official}
 	edits := make(map[string]*wui.EditLine)
 	labels := make(map[string]*wui.Label)
@@ -127,7 +141,7 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 	}
 	for i, m := range items {
 		y := 88 + 70*i
-		label(m.Name, 24, y+4, 108)
+		title := label(m.Name, 24, y+4, 108)
 		e := wui.NewEditLine()
 		e.SetBounds(138, y+2, 476, 28)
 		e.SetText(s.ModelDirs[m.Name])
@@ -146,6 +160,13 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 			}
 		})
 		download := button("下载", 714, y, 80)
+		for _, c := range []wui.Control{e, line} {
+			row(c, i+1, true)
+		}
+		layout.rules[title] = func(dx, dy int) (int, int, int, int) { return 0, dy * (i + 1) / 5, 0, 0 }
+		for _, c := range []wui.Control{browse, download} {
+			row(c, i+1, false)
+		}
 		controls = append(controls, e, browse, download)
 		download.SetOnClick(func() {
 			current := update()
@@ -188,6 +209,7 @@ func manageModels(parent *wui.Window, dir string, s settings, apply func(map[str
 		})
 	}
 	win.SetOnShow(func() {
+		layout.bind()
 		for _, l := range labels {
 			h := w32.HWND(l.Handle())
 			w32.SetWindowLongPtr(h, w32.GWL_STYLE, w32.GetWindowLongPtr(h, w32.GWL_STYLE)|w32.SS_NOPREFIX|w32.SS_PATHELLIPSIS)

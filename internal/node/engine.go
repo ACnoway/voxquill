@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/ACnoway/voxquill/internal/wav"
 	"math"
 	"os"
@@ -121,7 +120,7 @@ var indexLanguages = map[string]string{
 	"Chinese": "ZH", "English": "EN", "Japanese": "JA", "Spanish": "ES", "Arabic": "AR",
 }
 
-func (e *engine) synthesize(ctx context.Context, t *protocol.Task, dir, ref, path string, stage func(string)) error {
+func (e *engine) synthesize(ctx context.Context, t *protocol.Task, dir, ref, path string, stage func(taskStage)) error {
 	r := t.Request
 	if !slices.Contains(e.models, r.Model) || strings.TrimSpace(r.Input) == "" || utf8.RuneCountInString(r.Input) > 20000 || r.PauseMS < 0 || r.PauseMS > 2000 {
 		return errors.New("invalid synthesis request")
@@ -157,7 +156,7 @@ func (e *engine) synthesize(ctx context.Context, t *protocol.Task, dir, ref, pat
 		return errors.New("unknown speaker")
 	}
 	if e.model == nil || e.model.name != r.Model {
-		stage("loading")
+		stage(taskStage{name: "loading"})
 		e.release()
 		if err := ctx.Err(); err != nil {
 			return err
@@ -170,7 +169,7 @@ func (e *engine) synthesize(ctx context.Context, t *protocol.Task, dir, ref, pat
 	}
 	err := wav.Write(path, func(out *wav.Writer) error {
 		if r.Model == "Base" {
-			stage("preparing voice")
+			stage(taskStage{name: "preparing voice"})
 			if err := e.model.exchange(ctx, map[string]string{"prepare": ref, "transcript": t.Transcript}); err != nil {
 				return err
 			}
@@ -180,7 +179,7 @@ func (e *engine) synthesize(ctx context.Context, t *protocol.Task, dir, ref, pat
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			stage(fmt.Sprintf("synthesizing %d/%d", i+1, len(parts)))
+			stage(taskStage{name: "synthesizing", current: i + 1, total: len(parts)})
 			part := filepath.Join(dir, "part.wav")
 			msg := map[string]any{
 				"text": text, "lang": r.Language, "out": part, "instructions": r.Instructions,

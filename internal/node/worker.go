@@ -36,8 +36,10 @@ type Config struct {
 
 // Status is local UI feedback, independent of lease progress sent to the server.
 type Status struct {
-	State, Message string
-	Online         bool
+	State, Message   string
+	Online           bool
+	Model, Phase     string
+	Completed, Total int
 }
 
 type worker struct {
@@ -47,6 +49,7 @@ type worker struct {
 	claim  protocol.Claim
 	engine *engine
 	once   bool
+	status func(Status)
 }
 
 func serverURL(raw string) (string, error) {
@@ -112,7 +115,7 @@ func (cfg Config) newWorker() (*worker, error) {
 		}},
 		server: server, token: cfg.Token, engine: e,
 		claim: protocol.Claim{Node: cfg.Name, Models: e.models},
-		once:  cfg.Once,
+		once:  cfg.Once, status: cfg.Status,
 	}, nil
 }
 
@@ -158,7 +161,6 @@ func (cfg Config) Run(ctx context.Context) error {
 			wait(ctx, 3*time.Second)
 			continue
 		}
-		status(Status{State: "正在合成", Message: "正在处理任务…", Online: true})
 		err = w.process(ctx, task, started)
 		if ctx.Err() != nil {
 			break
@@ -181,6 +183,44 @@ func wait(ctx context.Context, delay time.Duration) {
 	case <-ctx.Done():
 	case <-time.After(delay):
 	}
+}
+
+// Keep the scheduler's stage strings stable. A segment counts only after
+// inference and appending its WAV have succeeded, not when it starts.
+type taskStage struct {
+	name           string
+	current, total int
+}
+
+func (s taskStage) wire() string {
+	if s.current > 0 {
+		return fmt.Sprintf("synthesizing %d/%d", s.current, s.total)
+	}
+	return s.name
+}
+
+func (s taskStage) local(model string) Status {
+	p := Status{State: "处理中", Online: true, Model: model, Total: s.total}
+	switch s.name {
+	case "reference":
+		p.Phase = "下载参考音频"
+	case "loading":
+		p.Phase = "加载模型"
+	case "preparing voice":
+		p.Phase = "处理参考音频"
+	case "synthesizing":
+		p.Phase = fmt.Sprintf("正在合成 · %d/%d", s.current, s.total)
+		p.Completed = s.current - 1
+	case "uploading":
+		p.Phase = "上传结果"
+		p.Completed = s.total
+	default:
+		p.Phase = "准备任务"
+	}
+	if s.current <= 1 {
+		p.Message = model + " · " + p.Phase
+	}
+	return p
 }
 
 // A blocked model or upload must never prevent renewal. Count from the start
@@ -209,7 +249,20 @@ func (w *worker) renew(ctx context.Context, cancel context.CancelFunc, t *protoc
 func (w *worker) process(parent context.Context, t *protocol.Task, started time.Time) error {
 	ctx, cancel := context.WithCancel(parent)
 	var stage atomic.Value
-	stage.Store("preparing")
+	model := "模型"
+	for _, name := range w.claim.Models {
+		if name == t.Request.Model {
+			model = name
+			break
+		}
+	}
+	progress := func(s taskStage) {
+		stage.Store(s.wire())
+		if w.status != nil {
+			w.status(s.local(model))
+		}
+	}
+	progress(taskStage{name: "preparing"})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -222,7 +275,7 @@ func (w *worker) process(parent context.Context, t *protocol.Task, started time.
 
 	// Only fixed diagnostic categories cross the wire. Never forward Python
 	// output, local I/O errors, URLs, private inputs or credentials.
-	err := w.runTask(ctx, t, func(s string) { stage.Store(s) })
+	err := w.runTask(ctx, t, progress)
 	if err == nil {
 		return nil
 	}
@@ -241,7 +294,7 @@ func (w *worker) process(parent context.Context, t *protocol.Task, started time.
 	return err
 }
 
-func (w *worker) runTask(ctx context.Context, t *protocol.Task, setStage func(string)) error {
+func (w *worker) runTask(ctx context.Context, t *protocol.Task, setStage func(taskStage)) error {
 	dir, err := os.MkdirTemp(w.engine.temp, "vq-")
 	if err != nil {
 		return errors.New("temporary storage unavailable")
@@ -249,19 +302,20 @@ func (w *worker) runTask(ctx context.Context, t *protocol.Task, setStage func(st
 	defer os.RemoveAll(dir)
 	ref := ""
 	if t.Request.Model == "Base" || t.Request.Model == "IndexTTS" {
-		setStage("reference")
+		setStage(taskStage{name: "reference"})
 		ref = filepath.Join(dir, "reference.wav")
 		if err := w.reference(ctx, t, ref); err != nil {
 			return err
 		}
 	}
 	path := filepath.Join(dir, "audio.wav")
-	if err := w.engine.synthesize(ctx, t, dir, ref, path, setStage); err != nil {
+	total := 0
+	if err := w.engine.synthesize(ctx, t, dir, ref, path, func(s taskStage) { total = s.total; setStage(s) }); err != nil {
 		if os.Getenv("VQ_DEBUG") == "1" {
 			log.Printf("local %s: %v", t.Request.Model, err)
 		}
 		return synthesisFailure{reason: synthesisReason(err)}
 	}
-	setStage("uploading")
+	setStage(taskStage{name: "uploading", total: total})
 	return w.upload(ctx, t, path)
 }
