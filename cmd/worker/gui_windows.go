@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -18,6 +19,18 @@ import (
 )
 
 const title = "声笺 · VoxQuill Worker"
+
+// Read the embedded revision, not the checkout next to a possibly older EXE.
+func windowTitle() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" && len(setting.Value) >= 7 {
+				return title + " · " + setting.Value[:7]
+			}
+		}
+	}
+	return title
+}
 
 func desktop() bool {
 	// Preserve unattended launches with the original environment contract.
@@ -52,7 +65,7 @@ func showWindow(dir string) error {
 	}
 	secret, decryptErr := s.tokenData(s.Protected, false)
 	win := wui.NewWindow()
-	win.SetTitle(title)
+	win.SetTitle(windowTitle())
 	d := newDashboard(win)
 	d.custom = len(s.ModelDirs) > 0
 	var inputs []interface{ SetEnabled(bool) }
